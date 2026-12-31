@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "捕梦网",
+    "description": "在左侧边栏添加“捕梦网”条目，点击后显示一个仅写有“捕梦网”字样的占位面板。",
+    "detail": "docs/DETAIL.md"
+  }
+}

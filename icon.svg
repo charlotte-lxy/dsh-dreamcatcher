@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" role="img" aria-label="捕梦网">
+  <rect width="36" height="36" rx="9" fill="#1f2a44"/>
+  <g stroke="#f4e7c3" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="18" cy="13.5" r="8.6"/>
+    <path d="M18 4.9 22.3 13.5 18 22.1 13.7 13.5Z"/>
+    <path d="M13.7 13.5h8.6"/>
+    <path d="M18 22.1v3.6"/>
+  </g>
+  <path d="M18 26.6c-2.1.8-3 2.3-2.7 4.3 1.8-.4 2.7-2 2.7-4.3Z" fill="#f4e7c3"/>
+  <path d="M18 26.6c2.1.8 3 2.3 2.7 4.3-1.8-.4-2.7-2-2.7-4.3Z" fill="#f4e7c3"/>
+</svg>

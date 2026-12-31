@@ -1,0 +1,60 @@
+{
+  "name": "dsh-dreamcatcher",
+  "version": "0.1.0",
+  "description": "Adds a Dream Catcher (捕梦网) entry to the DeepSeek Harness sidebar that opens a placeholder panel showing only the title.",
+  "private": false,
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "dreamcatcher",
+    "sidebar",
+    "panel"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/charlotte-lxy/dsh-dreamcatcher.git"
+  },
+  "homepage": "https://github.com/charlotte-lxy/dsh-dreamcatcher#readme",
+  "bugs": {
+    "url": "https://github.com/charlotte-lxy/dsh-dreamcatcher/issues"
+  },
+  "scripts": {
+    "test": "node scripts/self-test.mjs"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "icon.svg",
+    "assets",
+    "market",
+    "screenshots.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

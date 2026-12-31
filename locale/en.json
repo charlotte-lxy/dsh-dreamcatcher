@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Dream Catcher",
+    "description": "Adds a Dream Catcher entry to the left sidebar that opens a placeholder panel showing only the title.",
+    "detail": "docs/DETAIL.md"
+  }
+}
