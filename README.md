@@ -59,28 +59,21 @@ dsh plugin --profile desktop add https://github.com/charlotte-lxy/dsh-dreamcatch
 
 dsh-market 的插件列表来自精选仓库 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)：向它提交 PR，在 `data/plugins/` 新增一个 YAML 条目，合并后 dsh-market 通常会在一天内收录，之后就能在市场里搜到并一键安装。
 
-本仓库已经备好可直接提交的材料：
+### 上架状态
 
-- 条目文件：`market/charlotte-lxy__dsh-dreamcatcher.yml`，提交时原样放到 awesome-dsh-plugin 的 `data/plugins/charlotte-lxy__dsh-dreamcatcher.yml`。
+已向 awesome-dsh-plugin 提交 PR：[awesome-dsh-plugin#28505](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/28505)（2026-12-31，分支 `add-dsh-dreamcatcher`，仅新增 `data/plugins/charlotte-lxy__dsh-dreamcatcher.yml` 一个文件）。
+
+- 自动检查（`PR check`，含条目校验与 awesome-lint）已全部通过。
+- PR 当前为打开、可合并状态（`mergeable_state: clean`），等待维护者审核与合并。
+- 合并后 dsh-market 收录即可在市场内搜到并直接安装；若维护者提出修改，在 fork 的 `charlotte-lxy/awesome-dsh-plugin` 的 `add-dsh-dreamcatcher` 分支更新并推送即可。
+
+提交 PR 所需材料（已随本仓库保存）：
+
+- 条目文件：`market/charlotte-lxy__dsh-dreamcatcher.yml`，对应 awesome-dsh-plugin 的 `data/plugins/charlotte-lxy__dsh-dreamcatcher.yml`。
 - `category: ui`；`description.en` / `description.zh` 各一句、无营销用语；`icon` 指向本仓库 `assets/icon-180.png`（GitHub 托管的位图）。
 - `package.json` 已声明 `dsh.bundle.patch`（上架硬性要求），仓库包含真实可用的插件代码。
-- 界面预览图与 `screenshots.json` 尚未提供，待真机验证后补充。
-
-提交 PR 的步骤（以 GitHub CLI 为例）：
-
-```bash
-gh repo fork awesome-dsh-plugin/awesome-dsh-plugin --clone
-cd awesome-dsh-plugin
-git checkout -b add-dsh-dreamcatcher
-mkdir -p data/plugins
-cp <本仓库路径>/market/charlotte-lxy__dsh-dreamcatcher.yml data/plugins/
-git add data/plugins/charlotte-lxy__dsh-dreamcatcher.yml
-git commit -m "Add dsh-dreamcatcher"
-git push -u origin add-dsh-dreamcatcher
-gh pr create --title "Add dsh-dreamcatcher" --body "Adds a placeholder sidebar entry and panel for DeepSeek Harness."
-```
-
-对照 awesome-dsh-plugin 的 `contributing.md`：一个 PR 只加一个条目文件；不要手改生成的 README；不要写 `npm` 字段；仓库需设置 GitHub topic `dsh-plugin`，并在创建满一天后接受检查。本仓库已公开，并已设置 topic `dsh-plugin`。
+- 界面预览图与 `screenshots.json` 尚未提供，待真机截图后补充。
+- 仓库已公开并设置 topic `dsh-plugin`。
 
 ## 开发与验证
 

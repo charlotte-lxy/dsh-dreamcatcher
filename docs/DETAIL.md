@@ -40,4 +40,4 @@ dsh plugin --profile desktop add https://github.com/charlotte-lxy/dsh-dreamcatch
 
 ## 上架准备
 
-面向 dsh-market 的上架条目见仓库的 `market/charlotte-lxy__dsh-dreamcatcher.yml`（dsh-market 收录来自 awesome-dsh-plugin 仓库的 `data/plugins/` YAML）。180px 图标已随仓库提供；详情页截图与 `screenshots.json` 待界面截图验证后补充。当前版本为占位版，条目合并进 awesome-dsh-plugin 后可在插件市场搜到并直接安装。
+面向 dsh-market 的上架条目见仓库的 `market/charlotte-lxy__dsh-dreamcatcher.yml`（dsh-market 收录来自 awesome-dsh-plugin 仓库的 `data/plugins/` YAML）。已向 awesome-dsh-plugin 提交 PR [#28505](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/28505)，自动检查已通过，等待维护者审核合并。180px 图标已随仓库提供；详情页截图与 `screenshots.json` 待界面截图验证后补充。当前版本为占位版，条目合并进 awesome-dsh-plugin 后可在插件市场搜到并直接安装。
