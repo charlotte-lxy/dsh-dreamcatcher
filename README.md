@@ -80,7 +80,7 @@ git push -u origin add-dsh-dreamcatcher
 gh pr create --title "Add dsh-dreamcatcher" --body "Adds a placeholder sidebar entry and panel for DeepSeek Harness."
 ```
 
-对照 awesome-dsh-plugin 的 `contributing.md`：一个 PR 只加一个条目文件；不要手改生成的 README；不要写 `npm` 字段；仓库需设置 GitHub topic `dsh-plugin`，并在创建满一天后接受检查。本仓库尚未推送到 GitHub，topic `dsh-plugin` 需在推送后设置。
+对照 awesome-dsh-plugin 的 `contributing.md`：一个 PR 只加一个条目文件；不要手改生成的 README；不要写 `npm` 字段；仓库需设置 GitHub topic `dsh-plugin`，并在创建满一天后接受检查。本仓库已公开，并已设置 topic `dsh-plugin`。
 
 ## 开发与验证
 
