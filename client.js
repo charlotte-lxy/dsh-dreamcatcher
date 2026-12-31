@@ -294,6 +294,34 @@ var __dshDreamCatcherClient = (() => {
   }
   function FetchPage({ tasks, notify, auth }) {
     const [mode, setMode] = React3.useState("single");
+    const [history, setHistory] = React3.useState({ single: [], up: [] });
+    React3.useEffect(() => {
+      let alive = true;
+      rpc("history:list").then((all) => {
+        if (alive && all && typeof all === "object") {
+          setHistory({ single: Array.isArray(all.single) ? all.single : [], up: Array.isArray(all.up) ? all.up : [] });
+        }
+      }).catch(() => {
+      });
+      return () => {
+        alive = false;
+      };
+    }, []);
+    const remember = React3.useCallback((type, rawUrl) => {
+      const url = String(rawUrl || "").trim();
+      if (!url) return;
+      setHistory((prev) => {
+        const list = [{ url, at: Date.now() }, ...(prev[type] || []).filter((it) => it && it.url !== url)].slice(0, 30);
+        return { ...prev, [type]: list };
+      });
+      rpc("history:add", { type, url }).catch(() => {
+      });
+    }, []);
+    const removeHistory = React3.useCallback((type, url) => {
+      setHistory((prev) => ({ ...prev, [type]: (prev[type] || []).filter((it) => it && it.url !== url) }));
+      rpc("history:remove", { type, url }).catch(() => {
+      });
+    }, []);
     return h3(
       "div",
       { className: "dc-page" },
@@ -302,10 +330,10 @@ var __dshDreamCatcherClient = (() => {
         onChange: setMode,
         options: [{ value: "single", label: "单资源" }, { value: "up", label: "UP 主资源（B 站）" }]
       }),
-      mode === "single" ? h3(SingleResource, { tasks, notify, auth }) : h3(UpResources, { tasks, notify })
+      mode === "single" ? h3(SingleResource, { tasks, notify, auth, history: history.single, onRemember: remember, onRemoveHistory: removeHistory }) : h3(UpResources, { notify, history: history.up, onRemember: remember, onRemoveHistory: removeHistory })
     );
   }
-  function SingleResource({ tasks, notify, auth }) {
+  function SingleResource({ tasks, notify, auth, history, onRemember, onRemoveHistory }) {
     const fail = useNotifyErr(notify);
     const [url, setUrl] = React3.useState("");
     const [probing, setProbing] = React3.useState(false);
@@ -320,6 +348,7 @@ var __dshDreamCatcherClient = (() => {
       setProbing(true);
       setProbeErr("");
       setProbe(null);
+      onRemember && onRemember("single", u);
       try {
         const info = await rpc("video:probe", { url: u });
         setProbe(info || null);
@@ -384,6 +413,16 @@ var __dshDreamCatcherClient = (() => {
         probeErr ? h3("div", { style: { marginTop: 8 } }, h3(Notice, { tone: "error" }, probeErr)) : null,
         !auth || !auth.loggedIn ? h3("div", { className: "dc-hint", style: { marginTop: 8 } }, "提示：尚未登录 B 站，普通视频可下载；充电专属内容需先到「设置 → 账号」扫码登录。") : null
       ),
+      h3(SearchHistory, {
+        title: "单资源搜索记录",
+        items: history || [],
+        hint: "点击记录可重新填入输入框",
+        onPick: (u) => {
+          setUrl(u);
+          setProbeErr("");
+        },
+        onRemove: (u) => onRemoveHistory && onRemoveHistory("single", u)
+      }),
       probe ? h3(
         "div",
         { className: "dc-card dc-pop" },
@@ -465,7 +504,7 @@ var __dshDreamCatcherClient = (() => {
     if (isNaN(d.getTime())) return "";
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   }
-  function UpResources({ notify }) {
+  function UpResources({ notify, history, onRemember, onRemoveHistory }) {
     const fail = useNotifyErr(notify);
     const [upUrl, setUpUrl] = React3.useState("");
     const [upLoading, setUpLoading] = React3.useState(false);
@@ -485,6 +524,7 @@ var __dshDreamCatcherClient = (() => {
       setUpErr("");
       setUpData(null);
       setSel(/* @__PURE__ */ new Set());
+      onRemember && onRemember("up", u);
       try {
         const data = await rpc("up:list", { url: u });
         const videos = (data && data.videos || []).slice().sort((a, b) => (Number(b.created) || 0) - (Number(a.created) || 0));
@@ -594,6 +634,16 @@ var __dshDreamCatcherClient = (() => {
         upErr ? h3("div", { style: { marginTop: 8 } }, h3(Notice, { tone: "error" }, upErr)) : null,
         upLoading ? h3("div", { className: "dc-hint", style: { marginTop: 8 } }, "正在获取 UP 主的全部视频（含充电视频），数量多时需要稍等…") : null
       ),
+      h3(SearchHistory, {
+        title: "UP 主搜索记录",
+        items: history || [],
+        hint: "点击记录可重新填入输入框",
+        onPick: (u) => {
+          setUpUrl(u);
+          setUpErr("");
+        },
+        onRemove: (u) => onRemoveHistory && onRemoveHistory("up", u)
+      }),
       upData ? h3(
         "div",
         { className: "dc-card" },
@@ -685,6 +735,25 @@ var __dshDreamCatcherClient = (() => {
         )),
         visible.length > 400 ? h3("div", { className: "dc-hint", style: { marginTop: 6 } }, `当前可见 ${visible.length} 个，仅渲染前 400 个。请用筛选缩小范围后再勾选。`) : null
       ) : !upLoading && !upErr ? h3(Notice, null, "输入 UP 主空间链接后点击「获取视频列表」。列表包含普通视频与充电专属视频，可用上传月份、时长、充电状态筛选后批量下载。") : null
+    );
+  }
+  function SearchHistory({ title, items, hint, onPick, onRemove }) {
+    const has = items && items.length > 0;
+    return h3(
+      "div",
+      { className: "dc-card", "data-history": "search" },
+      h3(
+        "div",
+        { className: "dc-card-head" },
+        h3("span", { className: "dc-h2" }, title || "搜索记录"),
+        has ? h3("span", { className: "dc-hint" }, hint || "") : null
+      ),
+      has ? h3("div", { className: "dc-history-list" }, items.map((it) => h3(
+        "div",
+        { key: it.url, className: "dc-history-item" },
+        h3("button", { type: "button", className: "dc-history-link", title: it.url, onClick: () => onPick(it.url) }, it.url),
+        h3(Btn, { size: "sm", variant: "ghost", "aria-label": `删除搜索记录 ${it.url}`, onClick: () => onRemove(it.url) }, "删除")
+      ))) : h3("div", { className: "dc-hint", style: { marginTop: 4 } }, "暂无搜索记录")
     );
   }
 
@@ -2516,6 +2585,11 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-kv{display:inline-flex;gap:6px;align-items:center;font-size:12px;color:var(--dc-sub)}
 .dc-kv-v{color:var(--dc-text)}
 .dc-scroll-x{overflow-x:auto}
+.dc-history-list{display:flex;flex-direction:column;max-height:240px;overflow-y:auto;margin-top:4px}
+.dc-history-item{display:flex;align-items:center;gap:8px;padding:3px 0}
+.dc-history-item + .dc-history-item{border-top:1px solid var(--dc-border-soft)}
+.dc-history-link{flex:1;min-width:0;text-align:left;border:0;background:transparent;padding:6px;border-radius:6px;cursor:pointer;color:var(--dc-text);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dc-history-link:hover{background:var(--dc-hover);color:var(--dc-brand)}
 `;
 
   // src/client/index.jsx

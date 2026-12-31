@@ -188,6 +188,10 @@ dsh-dreamcatcher/
 - **缺失引擎启动提示**：`app:version` 返回的 `engines` 中 `ytdlp`/`ffmpeg` 任一为 false 时，`App.jsx` 在启动后弹出「未检测到下载引擎」弹窗；「一键下载并前往设置」把设置页切到「更新」标签并递增 `autoUpdateKey`，`SettingsPage.jsx` 消费后自动调用 `engine:update`，更新结束后刷新 `app:version`。
 - 版本：`package.json` 0.2.3；`node scripts/build-client.mjs`（client.js 115.2kb）、`node --check client.js`、`node scripts/self-test.mjs`、`node src/host/selftest.mjs`（28 组）全部通过。
 
+### 9.8 新功能（0.2.4，2027-01-01）
+- **搜索记录**：新增宿主模块 `src/host/searchHistory.js`（`search-history.json`，各类型最多 30 条、去重、按时间倒序），在 `src/host/app.js` 注册 `history:list` / `history:add` / `history:remove` 三个频道；`src/client/pages/FetchPage.jsx` 在单资源与 UP 主输入卡片下方渲染 `SearchHistory` 列表（各带标题「单资源搜索记录」/「UP 主搜索记录」），发起解析/获取视频列表时自动记录，点击条目回填输入框，右侧「删除」按钮单独删除；`src/client/styles.js` 增加 `.dc-history-*` 样式（使用主题 token，深浅色自适应）。
+- 宿主自测 `src/host/selftest.mjs` 增加 history 断言（分类、去重、有序、删除、非法类型与空内容校验）。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。

@@ -13,6 +13,7 @@ import * as tagsMod from './tags.js'
 import * as filesMod from './files.js'
 import { TaskManager } from './tasks.js'
 import { siteFetch, resolveProxyFor, clearSystemProxyCache } from './proxyFetch.js'
+import { listSearchHistory, addSearchHistory, removeSearchHistory } from './searchHistory.js'
 
 const CHANNELS = new Set([
   'app:version', 'settings:get', 'settings:set',
@@ -23,6 +24,7 @@ const CHANNELS = new Set([
   'subs:remove', 'subs:settings', 'subs:ignore', 'subs:unignore',
   'files:list', 'tags:tagAll', 'files:trash',
   'engine:update', 'update:check', 'folders:list',
+  'history:list', 'history:add', 'history:remove',
 ])
 
 export function detectSite(input) {
@@ -509,6 +511,9 @@ export class App {
       case 'engine:update': return await this.updateEngines(args)
       case 'update:check': return await this.updateCheck()
       case 'folders:list': return filesMod.listFolders(args.path != null && String(args.path).trim() ? String(args.path) : os.homedir())
+      case 'history:list': return listSearchHistory(this.paths)
+      case 'history:add': return addSearchHistory(this.paths, String(args.type || ''), args.url)
+      case 'history:remove': return removeSearchHistory(this.paths, String(args.type || ''), args.url)
       default:
         throw new Error('未知频道：' + String(channel))
     }

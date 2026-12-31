@@ -12,18 +12,41 @@ function useNotifyErr(notify) {
 /** 资源获取：单资源解析下载 + B 站 UP 主视频列表批量下载。 */
 export function FetchPage({ tasks, notify, auth }) {
   const [mode, setMode] = React.useState('single')
+  const [history, setHistory] = React.useState({ single: [], up: [] })
+  React.useEffect(() => {
+    let alive = true
+    rpc('history:list').then((all) => {
+      if (alive && all && typeof all === 'object') {
+        setHistory({ single: Array.isArray(all.single) ? all.single : [], up: Array.isArray(all.up) ? all.up : [] })
+      }
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [])
+  const remember = React.useCallback((type, rawUrl) => {
+    const url = String(rawUrl || '').trim()
+    if (!url) return
+    setHistory((prev) => {
+      const list = [{ url, at: Date.now() }, ...(prev[type] || []).filter((it) => it && it.url !== url)].slice(0, 30)
+      return { ...prev, [type]: list }
+    })
+    rpc('history:add', { type, url }).catch(() => {})
+  }, [])
+  const removeHistory = React.useCallback((type, url) => {
+    setHistory((prev) => ({ ...prev, [type]: (prev[type] || []).filter((it) => it && it.url !== url) }))
+    rpc('history:remove', { type, url }).catch(() => {})
+  }, [])
   return h('div', { className: 'dc-page' },
     h(SegTabs, {
       value: mode, onChange: setMode,
       options: [{ value: 'single', label: '单资源' }, { value: 'up', label: 'UP 主资源（B 站）' }],
     }),
     mode === 'single'
-      ? h(SingleResource, { tasks, notify, auth })
-      : h(UpResources, { tasks, notify }),
+      ? h(SingleResource, { tasks, notify, auth, history: history.single, onRemember: remember, onRemoveHistory: removeHistory })
+      : h(UpResources, { notify, history: history.up, onRemember: remember, onRemoveHistory: removeHistory }),
   )
 }
 
-function SingleResource({ tasks, notify, auth }) {
+function SingleResource({ tasks, notify, auth, history, onRemember, onRemoveHistory }) {
   const fail = useNotifyErr(notify)
   const [url, setUrl] = React.useState('')
   const [probing, setProbing] = React.useState(false)
@@ -37,6 +60,7 @@ function SingleResource({ tasks, notify, auth }) {
     const u = url.trim()
     if (!u || probing) return
     setProbing(true); setProbeErr(''); setProbe(null)
+    onRemember && onRemember('single', u)
     try {
       const info = await rpc('video:probe', { url: u })
       setProbe(info || null)
@@ -84,6 +108,14 @@ function SingleResource({ tasks, notify, auth }) {
       !auth || !auth.loggedIn
         ? h('div', { className: 'dc-hint', style: { marginTop: 8 } }, '提示：尚未登录 B 站，普通视频可下载；充电专属内容需先到「设置 → 账号」扫码登录。')
         : null),
+
+    h(SearchHistory, {
+      title: '单资源搜索记录',
+      items: history || [],
+      hint: '点击记录可重新填入输入框',
+      onPick: (u) => { setUrl(u); setProbeErr('') },
+      onRemove: (u) => onRemoveHistory && onRemoveHistory('single', u),
+    }),
 
     probe
       ? h('div', { className: 'dc-card dc-pop' },
@@ -141,7 +173,7 @@ function ym(ts) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 }
 
-function UpResources({ notify }) {
+function UpResources({ notify, history, onRemember, onRemoveHistory }) {
   const fail = useNotifyErr(notify)
   const [upUrl, setUpUrl] = React.useState('')
   const [upLoading, setUpLoading] = React.useState(false)
@@ -159,6 +191,7 @@ function UpResources({ notify }) {
     const u = upUrl.trim()
     if (!u || upLoading) return
     setUpLoading(true); setUpErr(''); setUpData(null); setSel(new Set())
+    onRemember && onRemember('up', u)
     try {
       const data = await rpc('up:list', { url: u })
       const videos = ((data && data.videos) || []).slice().sort((a, b) => (Number(b.created) || 0) - (Number(a.created) || 0))
@@ -236,6 +269,14 @@ function UpResources({ notify }) {
       upErr ? h('div', { style: { marginTop: 8 } }, h(Notice, { tone: 'error' }, upErr)) : null,
       upLoading ? h('div', { className: 'dc-hint', style: { marginTop: 8 } }, '正在获取 UP 主的全部视频（含充电视频），数量多时需要稍等…') : null),
 
+    h(SearchHistory, {
+      title: 'UP 主搜索记录',
+      items: history || [],
+      hint: '点击记录可重新填入输入框',
+      onPick: (u) => { setUpUrl(u); setUpErr('') },
+      onRemove: (u) => onRemoveHistory && onRemoveHistory('up', u),
+    }),
+
     upData
       ? h('div', { className: 'dc-card' },
         h('div', { className: 'dc-row' },
@@ -289,4 +330,18 @@ function UpResources({ notify }) {
         ? h(Notice, null, '输入 UP 主空间链接后点击「获取视频列表」。列表包含普通视频与充电专属视频，可用上传月份、时长、充电状态筛选后批量下载。')
         : null),
   )
+}
+
+/** 搜索记录列表：每个条目可点击重新填入输入框，并带独立的「删除」按钮。 */
+function SearchHistory({ title, items, hint, onPick, onRemove }) {
+  const has = items && items.length > 0
+  return h('div', { className: 'dc-card', 'data-history': 'search' },
+    h('div', { className: 'dc-card-head' },
+      h('span', { className: 'dc-h2' }, title || '搜索记录'),
+      has ? h('span', { className: 'dc-hint' }, hint || '') : null),
+    has
+      ? h('div', { className: 'dc-history-list' }, items.map((it) => h('div', { key: it.url, className: 'dc-history-item' },
+        h('button', { type: 'button', className: 'dc-history-link', title: it.url, onClick: () => onPick(it.url) }, it.url),
+        h(Btn, { size: 'sm', variant: 'ghost', 'aria-label': `删除搜索记录 ${it.url}`, onClick: () => onRemove(it.url) }, '删除'))))
+      : h('div', { className: 'dc-hint', style: { marginTop: 4 } }, '暂无搜索记录'))
 }
