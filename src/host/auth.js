@@ -132,12 +132,12 @@ export async function authStatus(paths) {
   }
 }
 
-function makeSvg(url) {
+function makeQr(url) {
   const qrcode = loadQrcode()
   const qr = qrcode(0, 'M')
   qr.addData(url)
   qr.make()
-  return qr.createSvgTag({ cellSize: 5, margin: 2 })
+  return qr
 }
 
 export async function qrStart() {
@@ -157,7 +157,13 @@ export async function qrStart() {
   }
   const url = String(j.data.url)
   const key = String(j.data.qrcode_key)
-  return { key, url, svg: makeSvg(url) }
+  const qr = makeQr(url)
+  return {
+    key,
+    url,
+    svg: qr.createSvgTag({ cellSize: 5, margin: 2 }),
+    dataUrl: qr.createDataURL(6, 4),
+  }
 }
 
 function parseSetCookieLine(line) {

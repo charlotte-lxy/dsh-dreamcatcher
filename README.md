@@ -89,6 +89,8 @@ npm run test:host    # 宿主侧自检（不联网）
 
 开发机验证记录（DSH 0.3.0-rc.3）：0.1.0 占位版已通过本地路径与 `https://github.com/charlotte-lxy/dsh-dreamcatcher` 完成安装与启用（依赖记录为 `github:charlotte-lxy/dsh-dreamcatcher`）。0.2.0 已在隔离数据目录实测：引擎更新（yt-dlp 2026.12.12 + ffmpeg N-131233）、B 站公有视频 `BV1GJ411x7h7` 的解析、360p 下载（9,617,083 字节，命名符合规则并自动打标签）与取消任务通过；扫码登录、订阅/UP 主列表（当前环境 B 站接口返回风控 -352/412）与绿联云同步尚未实测。详细记录见 `docs/DEVELOPMENT_PLAN.md` 第 9 节。
 
+0.2.1 修复扫码登录弹窗显示「未能获取二维码图片」的问题：宿主 `auth:qrStart` 返回的 `svg` 字段现在由客户端转换为可渲染的 SVG data URL（宿主同时补充 `dataUrl` 备用字段）。
+
 ## 上架 dsh-market 准备
 
 dsh-market 的插件列表来自精选仓库 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)：向它提交 PR，在 `data/plugins/` 新增一个 YAML 条目，合并后 dsh-market 通常会在一天内收录，之后就能在市场里搜到并一键安装。

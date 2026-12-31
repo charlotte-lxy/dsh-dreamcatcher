@@ -177,6 +177,9 @@ dsh-dreamcatcher/
 - **取消**：启动 1080p 下载约 0.6 秒后 `video:cancel { id }` → `{ ok: true }`，任务状态变为 `canceled`。
 - **未通过**：`subs:preview https://space.bilibili.com/2` 无登录态时返回「B 站风控拦截（-352），请稍后重试或确认登录态」，需登录后复测；扫码登录、Hanime 抓取、绿联云同步、自动订阅定时器与界面截图仍未实测。
 
+### 9.5 修复与变更（0.2.1，2027-01-01）
+- **扫码登录弹窗不显示二维码**：宿主 `auth:qrStart` 返回 `{ key, url, svg }`（`svg` 为二维码 SVG 字符串），而客户端 `toQrImage` 只识别 `png/image/dataUrl/qrDataUrl`，导致 `qr.image` 为空并显示「未能获取二维码图片」。修复：客户端新增 `svg` → `data:image/svg+xml;charset=utf-8,<encoded>` 的转换并优先使用；宿主同时返回 `dataUrl`（`createDataURL` 生成的 GIF data URL）作为备用字段。`qrPoll` 成功时返回 `status: 'confirmed'`，客户端已有对应判定，无需改动。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。

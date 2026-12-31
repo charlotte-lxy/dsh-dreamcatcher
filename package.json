@@ -1,6 +1,6 @@
 {
   "name": "dsh-dreamcatcher",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Adds a Dream Catcher (捕梦网) video downloader and subscription panel to the DeepSeek Harness sidebar: Bilibili, Hanime and yt-dlp downloads, subscription checks, a shared download queue, tags and a local media list.",
   "private": false,
   "type": "module",

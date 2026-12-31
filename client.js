@@ -1435,6 +1435,8 @@ var __dshDreamCatcherClient = (() => {
   var React6 = __toESM(__require("react"), 1);
   var h6 = React6.createElement;
   function toQrImage(res) {
+    if (!res) return "";
+    if (typeof res.svg === "string" && res.svg) return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(res.svg)}`;
     let image = res.png || res.image || res.dataUrl || res.qrDataUrl || "";
     if (typeof image === "string" && image && !/^(data:|https?:|blob:)/.test(image)) image = `data:image/png;base64,${image}`;
     return image;
