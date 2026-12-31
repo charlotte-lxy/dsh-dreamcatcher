@@ -1,0 +1,203 @@
+# 捕梦网（dsh-dreamcatcher）功能开发计划与可行性验证
+
+> 状态：规划中（v0.1，2027-01-01）。本文档不改变插件当前的占位行为。
+> 需求来源：`D:\Dreamcatcher\FEATURES.md`（v0.8.3，560 行，含产品定位、界面、订阅、云同步、任务队列、资源管理、设置、持久化与验收要点）。
+> 约束：仓库 `charlotte-lxy/dsh-dreamcatcher` 需继续支持通过 GitHub 链接直接安装；遵循 `AGENT.md` 的自动提交约定；不改动 DSH 本体，不依赖本机的 `dreamcatcher-dsh` 参考插件。
+
+## 1. 目标
+
+把原 Windows 桌面应用「捕梦网」的用户可见功能复刻进本 DSH 插件：左侧“捕梦网”入口打开同名分页，分页内提供资源获取（单资源 / UP 主）、订阅（添加 / 管理 / 自动检测）、资源管理（全部 / 视频 / 音频 / 标签 / 一键打标）、下载与上传任务队列、绿联云同步、设置（订阅下载 / 账号 / 网络 / 更新）。
+
+明确不做（v1）：DRM 内容、直播录制、弹幕/字幕下载、批量抓 B 站收藏夹、多账号同时在线、YouTube 账号登录、YouTube 频道列表、独立上传任务管理界面。
+
+## 2. 可行性结论（先行）
+
+**总体可行，B 站核心链路已经在本机端到端跑通；但 DSH 插件形态要求对 4 处原桌面能力做适配，另有 3 个外部服务受本机网络/账号所限未能端到端验证。**
+
+| 能力 | 结论 | 依据（详见 §3） |
+| --- | --- | --- |
+| 插件外壳、侧栏“捕梦网”入口、分页 | ✔ 已验证（此前 GitHub 链接安装 + 自检通过；当前占位 UI） | 本仓库既有实现 |
+| DSH 宿主加载 Host 代码、注册 HTTP 路由 | ✔ 可行 | `cordis_inspect` 确认 `webServer.register`；本机参考插件已在用 `/api/dreamcatcher/*` 路由 + SSE |
+| 外部引擎（yt-dlp / ffmpeg）执行 | ✔ 可执行，但需放在插件私有可写目录 | 原 `D:\Dreamcatcher\bin` 下运行报错；复制到可写目录后 yt-dlp 与 ffmpeg 均工作 |
+| B 站解析、下载、合并、时长校验 | ✔ 端到端通过（公有视频 360p，含 ffmpeg 合并与时长比对） | §3.2 |
+| B 站 UP 主列表（WBI 签名）、标签 | ✔ 接口直连可达；签名算法上游已有，移植后需实测 | §3.2 |
+| B 站登录（原为 Electron 内置窗口） | ✘ 原方案不可用 → 扫码登录可行（生成接口已验证，轮询待真机扫码） | §3.3 |
+| YouTube | △ 网络可达，但当前出口被要求“登录确认”；需 cookies 或更换出口 | §3.3 |
+| Hanime1.me | △ 本机不可达（直连超时、代理 Cloudflare 403）；需可访问网络/cookie | §3.3 |
+| 绿联云同步 | △ 未验证（无账号）；上游 `ugreen.js` 可移植 | §3.4 |
+| 任务队列、并发、限速、取消、历史 | ✔ yt-dlp 支持限速/进度；队列与状态机由宿主实现 | 设计 |
+| 订阅（4 类源、更新范围、忽略、自动检测） | ✔ B 站路径可行；Hanime 同其网络风险 | 设计 |
+| 资源管理 / 标签 / 一键打标 / 回收站 | ✔ 纯本地；回收站需用 PowerShell 替代 `shell.trashItem` | 设计 |
+| 应用自更新（替换并重启） | ✘ DSH 插件无法自替换 → 改为“检查更新 + 提示到插件管理器更新” | §3.5 |
+| 自动检测 | ✔ 但仅在 DSH 宿主运行期间生效（无独立后台进程） | §3.5 |
+
+## 3. 可行性验证记录（2027-01-01，本机）
+
+环境：DSH NEXT 0.3.0-rc.3（desktop profile）、宿主进程为 `DSH NEXT.exe --expose-internals … lib/host.js`（Electron 的 Node 模式）、Node v24.19.0、yt-dlp `2026.10.26`、ffmpeg `7.1.1-essentials_build-www.gyan.dev`、本机代理 `127.0.0.1:7890` 在线。
+
+### 3.1 引擎必须放在可写目录
+- 直接运行 `D:/Dreamcatcher/bin/yt-dlp.exe --version`：`[PYI-45632:ERROR] Could not create temporary directory!`。
+- 直接运行 `D:/Dreamcatcher/bin/ffmpeg.exe -f lavfi -i sine=duration=2 -y out.wav`：`Error opening output file out.wav. … Permission denied`（输出到临时目录同样被拒）。
+- 把两个 exe 复制到可写目录后：`yt-dlp --version` 输出 `2026.10.26`；`ffmpeg` 生成 2 秒 wav 成功，且 `ffmpeg -hide_banner -i t2.wav` 读出 `Duration: 00:00:02.00`。
+- **结论**：插件不能直接调用原程序目录下的引擎；应在插件数据目录（如 `%USERPROFILE%\.dsh\dreamcatcher\bin`）维护可写引擎副本，首次使用时下载或由用户导入，更新时替换副本。
+
+### 3.2 B 站端到端（已通过）
+- 直连/代理对比：`https://api.bilibili.com/x/web-interface/view?bvid=BV1GJ411x7h7` 直连 `http=200`（7525 B），经本机代理返回 `http=412`（HTML 风控页）；`space.bilibili.com/2/upload/video` 直连 200；未签名的 `x/space/wbi/arc/search?mid=2` 返回 HTML 风控 → **B 站固定直连 + WBI 签名必需**（上游 `main/bilibili.js` 已有 `mixinKey`、`/x/space/wbi/arc/search` 与充电筛选逻辑）。
+- `yt-dlp -J --skip-download --proxy "" --js-runtimes node https://www.bilibili.com/video/BV1GJ411x7h7` 退出 0：标题 `【官方 MV】Never Gonna Give You Up - Rick Astley`、时长 `212.393`、UP 主 `索尼音乐中国`、15 个格式、tags 数组非空。
+- 真实下载：`-f 30016+30216 --ffmpeg-location <ffmpeg 副本>` → `sample.mp4` 10,516,158 B（640×360 h264 + AAC 48 kHz，`Merger: Merging formats`）；ffmpeg 读回 `Duration: 00:03:32.39`（212.39 s），与元数据 212.393 s 比值 99.998%（阈值要求 ≥ 90% 才不告警）→ **时长校验（<90% 警告保留文件）可实现**。
+- 登录：`GET https://passport.bilibili.com/x/passport-login/web/qrcode/generate` 直连返回 `code=0`，含扫码 `url` 与 `qrcode_key`；`/x/passport-login/web/qrcode/poll?qrcode_key=…` 待人工扫码验证。**上游采用的 Electron 内置登录窗口在本宿主不可用**（宿主为 Node 模式，无 `BrowserWindow`）。
+- 标签接口 `/x/tag/archive/tags?bvid=…` 返回 `code=0` 与 `tag_name` 列表。
+- 未测：充电专属视频、多 P 视频、试看片段识别（需有权限的账号与样本）。
+
+### 3.3 其他来源与网络
+- YouTube：`https://www.youtube.com/` 经代理 `http=200`；`yt-dlp -J` 测试视频 `jNQXAC9IVRw` 失败：`Sign in to confirm you're not a bot… Use --cookies-from-browser or --cookies`（`BaW_jenozKc` 视频不可用）。**代码路径可实现，但当前出口需用户 cookies 或更换网络，未验证通过。**
+- Hanime：直连 15 s 超时；经代理 `http=403`，页面标题 `Attention Required! | Cloudflare`；`/search?query=…` 同样 403。**本机不可达；需可访问该站的网络/用户 cookie 才能端到端验收；列为高风险项。**
+- GitHub API `api.github.com/repos/yt-dlp/yt-dlp/releases/latest`：`http=200`（引擎/插件发行下载路径可用）。
+
+### 3.4 宿主与参考实现
+- `cordis_inspect` 的 Host 服务目录包含：`webServer`（`register(route)`、`getOrigin()` 等）、`subprocess`、`credentials`、`tools`、`timer`、`clientModules`、`sync` 等。
+- 本机已安装的另一个插件 `dreamcatcher-dsh`（`D:/DreamCatcherDSH/plugin`，link 安装）通过 `webServer.register` 挂载 `/api/dreamcatcher/{rpc,events,assets,health}`，POST RPC + SSE 事件推送；说明该通信方案在本 DSH 宿主上可用。但它的 `electron-shim.js` 的 `BrowserWindow` 并不真正显示窗口，登录态依赖“沿用原程序数据目录”（本机门槛），**不能作为跨设备登录方案，本插件不依赖它**。
+- 当前 `dsh-dreamcatcher` 已注册 `main`（key `dsh-dreamcatcher`）与 `sidebar.panellist`（id 同，label “捕梦网”）两个插槽。
+- 上游原工程（Electron，无外部 npm 依赖）中：9 个模块 `require('electron')`（auth / downloader / hanime / main / proxy / store / tags / ugreen / updater），其余为纯 Node 逻辑（`bilibili.js`、`subscription.js` 等），移植到 Host 时主要改写这些 Electron 使用点。
+
+### 3.5 必须调整的 4 处（DSH 形态导致）
+
+| FEATURES 原要求 | DSH 插件现实 | 计划调整 |
+| --- | --- | --- |
+| 10.2 内置登录窗口 | 宿主无 `BrowserWindow` | 面板内二维码扫码登录（`qrcode/generate` + 轮询 `poll`），登录态存本机并导出 Netscape cookies 供 yt-dlp；可另提供粘贴 Cookie 入口 |
+| 10.4 / 10.5 下载并安装更新、自动重启 | 插件不能替换自身，DSH 插件由 DSH 插件管理器/市场更新 | 改为“检查本插件新版本 → 面板提示条 → 到 DSH 插件管理器/市场更新”；下载引擎（yt-dlp/ffmpeg）仍支持独立下载更新 |
+| 启动后台检查、自动检测 | 插件仅随 DSH 宿主运行，无独立后台/托盘 | 自动检测与启动后补传在 DSH 运行期间执行 |
+| 数据存程序目录 `data`、文件夹选择对话框 | 插件目录会被更新覆盖；无 Electron `dialog` | 数据存 `%USERPROFILE%\.dsh\dreamcatcher`（可用环境变量覆盖）；目录选择用插件内目录浏览弹窗（宿主列目录） |
+
+其余需要 Node 等价实现的小项：回收站删除（PowerShell Shell.Application 或等效）、系统代理探测（Windows 注册表/环境变量）、系统通知改为面板内提示条、复制路径用 `navigator.clipboard`。
+
+## 4. 目标架构
+
+### 4.1 目录结构（拟）
+
+```text
+dsh-dreamcatcher/
+  package.json / cordis.patch.yml   # 维持现有 dsh.bundle + dsh.client(web) 声明，GitHub 安装
+  index.js                          # Host 入口（export function apply(ctx)），加载 src/host
+  client.js                         # Client 构建产物（提交仓库；由 src/client 构建）
+  src/host/    app.js router.js events.js settings.js engines.js auth-bilibili.js
+               bilibili.js hanime.js ytdlp.js queue.js subscription.js ugreen.js
+               media.js tags.js updates.js paths.js proxy.js net.js
+  src/client/  main.jsx store.js api.js App.jsx Topbar.jsx
+               pages/{Get,Up,SubsAdd,SubsManage,Resources,Settings}.jsx
+               modals/{Tasks,SubsSettings,Filter,CloudBrowser,FolderPicker,Confirm}.jsx
+  src/shared/  protocol.js constants.js
+  scripts/     build-client.mjs self-test.mjs
+  locale/      zh.json en.json
+  docs/        DEVELOPMENT_PLAN.md DETAIL.md
+```
+
+- 仍保持零运行时依赖的 Host（纯 Node ESM + 内置模块）；Client 用 `esbuild` 在开发期把 React JSX 打成单文件 `client.js` 提交，安装端无需构建。
+- 现有 `client.js` 的 `window.__ModuleLoader__.load({ id, factory(require){ const React = require('react'); … } })` 形式保留，仅把工厂内容改为构建产物。
+
+### 4.2 Host 设计
+
+- **入口**：`export function apply(ctx)`，`inject: ['webServer']`，用 `ctx.effect` 注册清理；异常写入数据目录日志（脱敏）。
+- **通信**：同源路由前缀 `/api/dreamcatcher`：`POST /rpc`（`{method, params}` → `{ok, data, error}`）、`GET /events`（SSE，环形缓冲 500 条，带 `lastEventId` 重连补偿）、`GET /health`。客户端 `fetch` 自动携带 DSH 会话 Cookie。
+- **事件**：`queue.changed`、`task.progress`、`task.done`、`subs.progress`、`subs.checked`、`subs.auto`、`upload.progress`、`upload.done`、`update.available`、`log`。进度事件 250 ms 节流。
+- **持久化**：数据目录默认 `%USERPROFILE%\.dsh\dreamcatcher\`：`settings.json`、`auth/bilibili.json`、`auth/cookies.txt`、`subscriptions.json`、`history.json`、`uploads.json`、`tags.json`、`engines.json`；原子写（临时文件 + rename），带 schema 版本；凭据文件 0600、日志脱敏、永不入库。
+- **引擎管理**：`engines.js` 记录 yt-dlp / ffmpeg 的版本、SHA-256、路径；首次使用或用户点“更新下载引擎”时从官方发布源下载到 `bin/` 并校验，解压用内置模块/PowerShell；提供“从本机导入引擎”作为离线兜底。
+- **网络**：`proxy.js` 实现 跟随系统（Windows 注册表 `ProxyEnable/ProxyServer` 或环境变量）/ 直连 / 自定义（`http://`、`socks5://`）；B 站相关请求强制直连，其余按设置；Host 侧 `fetch` 通过 undici `ProxyAgent` 支持自定义代理；yt-dlp 传 `--proxy ""` 或 `--proxy <url>`。
+- **B 站模块**：`auth-bilibili.js`（二维码生成/轮询/登录状态/退出/cookies 导出）；`bilibili.js`（WBI 签名、空间全部视频含充电、标签、充电/合作区分、`b23.tv` 短链解析、试看/时长提示）。
+- **Hanime 模块**：`hanime.js`（观看页解析：标题/上传者/日期/时长/封面/1080p·720p·480p 及标签过滤；清单/上传者/搜索 3 类订阅；分页加载；按订阅类型生成前缀）。
+- **yt-dlp 包装**：`ytdlp.js` 负责解析（`-J`）、下载（`--newline` + 自定义 `--progress-template` 解析进度/速度/ETA/总量，`-f` 画质选择、`--merge-output-format mp4`、`--limit-rate`、`--cookies`、`--proxy`、`--js-runtimes node`），进程取消（kill 进程树）；下载完成后：
+  - 用 ffmpeg 读回实际时长，`实际/元数据 < 0.9` → 任务标记 ⚠ 警告并保留文件；
+  - 拉取并保存标签；
+  - 若启用云同步则触发上传。
+- **队列**：全局下载队列单例，`maxParallel` 1–10（默认 2，超出按加入顺序）、`limitRate` KB/s（0/空不限）；状态 排队中/下载中/已完成/失败/已取消；取消不占名额；历史持久化；重启后在跑任务标记失败/取消，历史保留。
+- **订阅**：模型对齐 FEATURES 第 6 章（名称、类型、来源标识、添加时间、更新范围、仅拉最新、自动下载、忽略清单含时间、更新清单缓存含展示信息、上次检查时间、总数、云同步设置与最近同步记录）。统一 `Item` 结构（`id/title/url/cover/duration/uploadDate/uploader/charging/tags/source/ext`）。待下载 = 范围过滤 → 去忽略 → 去本地已下载 → 去云端同名同大小。`仅拉最新` 遇首个已下载/已上传即停翻页。自动检测用 `ctx.timer`（默认关、5–1440 分钟、首个在间隔之后、逐个订阅串行、首次只建基线、提示最多 3 个订阅名）；自动下载开启则新视频入队，完成后自动上传。
+- **资源管理**：`media.js` 递归扫描下载目录识别视频/音频；`tags.js` 标签规范化（去空、不区分大小写去重、≤40）、一键打标（按文件名识别 BV 号 / YouTube 11 位 ID / Hanime 3–10 位数字，统计新打标/无标签/失败/已打标跳过/无法识别）；回收站删除用 PowerShell；`位置`/`复制路径` 由 UI 与 `navigator.clipboard` 处理。
+- **云同步**：`ugreen.js` 移植上游（登录 RSA 加密、token 缓存与过期重登、根目录/目录浏览、新建文件夹、上传、同名同大小跳过、删除本地前云端校验、同步记录）；同一订阅同一时间一轮，后续触发排队不丢；启动后自动补跑；上传进度进入事件与任务角标。
+- **更新**：`updates.js` 检查本插件 GitHub 最新 Release/tag 并与 `package.json` 版本比较，返回版本列表与更新说明给设置页（仅提示，不做替换/重启）；`engines.js` 负责下载引擎独立更新。
+- **设置**：下载目录（校验可写，否则回退默认并提示）、自动检测开关/间隔、代理模式/地址、最大并行/限速、B 站账号状态（扫码/退出）、绿联云账号与密码（密码不回显，留空不改）、更新信息。
+
+### 4.3 Client 设计
+
+- 入口沿用现有 `client.js` 结构（`main` slot key `dsh-dreamcatcher`；`sidebar.panellist` id 同，label “捕梦网”）。
+- 组件：顶栏（图标、名称、版本、运行/上传/下载状态、速度、任务角标、更新提示条）；四个主导航模块（资源获取：单资源/UP 主；订阅：添加/管理；资源管理：全部/视频/音频；设置：订阅下载/账号管理/网络/更新）；弹窗（任务列表含下载/上传页签、订阅设置、筛选、选择文件夹、选择云目录、确认、画质/更新说明等）。
+- 状态：轻量 store + `api.call()`（POST `/rpc`）+ SSE 订阅；表单即时校验、按钮忙碌禁用；弹窗 Esc 逐层关闭；文案逐条对齐 FEATURES（含空态/错误/忙碌提示）。
+- 样式：独立 CSS（`dc-` 前缀），颜色用 `--dsw-alias-*` 主题变量并带回退值，不依赖 Harness Client 内部包。
+
+### 4.4 数据模型（概要）
+
+- `settings.json`：`downloadDir`、`autoCheck{enabled,intervalMin}`、`proxy{mode,url}`、`maxParallel`、`limitRate`、`engine{...}`。
+- `auth-bilibili.json`：`{name, face, vip, cookies:{...}, updatedAt}`；`cookies.txt` 为 Netscape 格式（含 `#HttpOnly_`）。
+- `subscriptions.json`：`[{ id, type, sourceKey, name, avatar, addedAt, updateRange, latestOnly, autoDownload, ignored:[{id,title,date}], items:[…缓存], lastCheckAt, total, cloud:{target?, autoUpload?, deleteLocalAfter?, lastSync} }]`。
+- `history.json` / `uploads.json` / `tags.json`：任务与上传历史、按站点+ID 的标签记录。
+- `engines.json`：`{ytdlp:{version,sha256,updatedAt}, ffmpeg:{version,sha256,updatedAt}}`。
+
+## 5. 里程碑与任务分解（估计按单人全职）
+
+| 里程碑 | 主要内容 | 产出的验收点 | 估时 |
+| --- | --- | --- | --- |
+| **M0 基础骨架** | esbuild 构建链与源码分层；Host 入口/router/SSE/事件总线/settings/数据目录/日志；`engines`（下载、校验、更新、导入）；Client 壳（顶栏、四导航、store、弹窗基座、CSS 主题）；`self-test` 扩展 | 插件可加载；`/api/dreamcatcher/health` 与 RPC 可用；设置读写；引擎状态/更新可用；占位页替换为新壳 | 2 d |
+| **M1 登录与下载核心** | B 站二维码登录/退出/cookie 导出；yt-dlp 解析/进度/取消/画质/合并；队列（并发、限速、历史、节流事件）；单资源页（输入校验、解析、预览、画质、标签、日志、错误文案）；UP 主页（WBI 列表、充电、三项筛选、全选、批量）；资源管理 + 标签 + 一键打标 + 回收站/位置/复制；文件名规则；时长校验与 ⚠ | FEATURES 4、5、8、9 与验收 ①–④⑨ | 4 d |
+| **M2 订阅体系** | 4 类源解析与“搜索订阅”预览（10 +10、重复更新）；管理列表/展开（一次只一个）/待下载计算/单与批量忽略/订阅设置全部校验与文案；检查更新（本地/云端命中、仅拉最新停翻页、结果文案）；自动检测（间隔、基线、串行、提示条）与自动下载 | FEATURES 6 与验收 ⑤⑥⑩（自动检测部分） | 3 d |
+| **M3 云同步与上传** | 绿联云登录/账号管理/会话复用过期重登；目录浏览（根、进入、上一级、新建文件夹、选择校验）；上传引擎（串行排队、同名同大小跳过、自动建目录）；下载完成自动上传、启动补跑、删除本地前校验、同步记录；上传页签进度/历史/清除；订阅设置云同步项 | FEATURES 7 与验收 ⑦⑧（上传部分） | 2.5 d |
+| **M4 设置、网络、更新、打磨** | 设置页四组与全部校验文案；代理三模式（跟随系统/直连/自定义）+ B 站固定直连 + 测试连接；更新检查、多版本说明、引擎更新；启动后自动检查新版 + 提示条；全量回归空/错/忙态、Esc、长文本 | FEATURES 10 与验收 ⑩⑪ | 2 d |
+| **M5 发布准备** | 版本号与构建产物、`self-test`、README/DETAIL 更新；在干净 profile 用 GitHub 链接重装验证；打 tag/Release；更新 dsh-market 描述与未验证项标注 | 其他设备可经 GitHub 链接安装并加载新功能 | 1 d |
+
+合计约 **14.5 人日**；关键路径 M0 → M1 → M2 → M3 → M4。若先交付核心 MVP，可先做 M0–M2 + M4（约 11 d），云同步与更新提示随后迭代。
+
+## 6. 测试与验收策略
+
+- **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。
+- **集成测试（真实网络 + 公有视频）**：B 站解析/下载/合并/时长（本记录已跑通基线：`BV1GJ411x7h7` 360p → 10,516,158 B、212.39 s vs 212.393 s）；二维码登录（人工扫码）；取消与并发/限速；订阅检测（临时测试订阅）；上传（需绿联云账号）。
+- **UI 手测清单**：FEATURES 第 14 章 11 条验收要点逐条走查；每模块空态/忙碌态/错误态/长文本/弹窗 Esc 逐层关闭；主题 token 深浅色检查。
+- **回归**：每次提交按 `AGENT.md` 运行 `node --check client.js` 与 `node scripts/self-test.mjs`（扩展为 bundle 静态检查 + 路由契约检查）；发布前做 GitHub 链接安装回归。
+
+## 7. 风险登记
+
+| 风险 | 概率/影响 | 缓解 | 当前状态 |
+| --- | --- | --- | --- |
+| Hanime 被 Cloudflare 拦截 / 直连超时 | 高 / 高 | 可配置代理 + 导入用户 cookie；换可访问网络再验证；实在不可达则该来源交付受限 | 本机 403/超时，未验证 |
+| YouTube “确认不是机器人” | 中 / 中 | 提供 cookies 导入（`--cookies`）与出口切换；提示用户 | 本机失败，未验证通过 |
+| B 站风控 / WBI 失效 / 充电视频 | 中 / 高 | 固定直连；复用上游 `bilibili.js` 签名；扫码登录；充电样本需有权限账号实测 | 公有视频已验证；WBI/充电待测 |
+| 绿联云协议变动 / 无账号 | 中 / 高 | 移植上游 `ugreen.js`（14 KB）；开放账号给验收时再实测 | 未验证 |
+| 引擎在 DSH 子进程下的可写目录问题 | 已确认 / 高 | 引擎一律放插件数据目录副本（已验证可行），下载时校验 SHA-256 | 已缓解 |
+| 前端工作量大（4 模块、20+ 界面态） | 中 / 中 | JSX + esbuild 构建产物提交；组件原子化；先定协议与 store | 待实施 |
+| 应用自更新无法照搬 | 确定 / 中 | 改为 DSH 内提示更新；引擎独立更新 | 已确定调整 |
+| 仅 DSH 运行时才可自动检测 | 确定 / 低 | 说明文案；宿主启动后补跑 | 已确定调整 |
+| 凭据/数据泄漏 | 中 / 高 | 数据目录 0600、日志脱敏、永不提交；`self-test` 检查 git 忽略 | 规范 |
+| 仅 Windows | 确定 / 中 | 首版仅 Windows（路径、回收站、代理、引擎为 Windows 二进制）；其他平台标注不支持 | 范围 |
+
+## 8. 需要你确认的决策点
+
+1. **范围**：按 FEATURES v0.8.3 全量做（约 14.5 人日，含绿联云与 Hanime），还是先交付核心 MVP（M0–M2 + M4 基础，约 11 人日）再迭代？是否要我确认后直接开始写代码？
+2. **B 站登录**：内置登录窗口在 DSH 下不可用，改为“面板内二维码扫码登录（+可选 Cookie 粘贴）”是否接受？
+3. **更新方式**：应用自更新改为“DSH 内提示新版本 → 到插件管理器/市场更新”，下载引擎仍可独立更新，是否接受？
+4. **数据位置**：默认放 `%USERPROFILE%\.dsh\dreamcatcher\`（可用环境变量覆盖），不写插件安装目录，是否接受？
+5. **依赖与引擎分发**：允许 devDependencies（esbuild）构建 `client.js` 并提交产物；允许首次使用/设置页把 yt-dlp + ffmpeg 下载到数据目录（约 110 MB，不入仓库）；是否接受？
+6. **与已有 `dreamcatcher-dsh` 插件的关系**：本插件独立实现、不依赖不修改它，是否接受？（若允许参考其适配代码可节省工时，但需保留许可与署名）
+7. **测试条件**：Hanime/YouTube/绿联云、B 站充电视频与扫码登录需要真实账号或可访问网络；你能提供哪几项的验收条件？没有的将标为“未端到端验证”。
+
+## 附录 A：FEATURES 章节 → 模块 → 里程碑
+
+| FEATURES 章节 | Host/Client 模块 | 里程碑 |
+| --- | --- | --- |
+| 1 定位、2 运行形态 | 数据目录/设置（§4.2） | M0 |
+| 3 界面 | Topbar + 四导航 + 弹窗基座 | M0 |
+| 4 单资源获取 | auth-bilibili / bilibili / hanime / ytdlp / 单资源页 | M1 |
+| 5 UP 主资源获取 | bilibili（WBI、充电、筛选）/ UP 主页 | M1 |
+| 6 订阅 | subscription 模块 + 添加/管理/设置弹窗 + 自动检测 | M2 |
+| 7 云同步 | ugreen / 上传队列 / 上传页签 / 账号管理 | M3 |
+| 8 下载与任务队列 | queue / ytdlp / 任务列表弹窗 | M1 |
+| 9 资源管理 | media / tags / 资源管理页 / 一键打标 | M1 |
+| 10 设置（订阅下载、账号、网络、更新） | settings / auth-bilibili / proxy / updates / engines | M1、M4 |
+| 11 错误提示、12 持久化 | 各模块文案 + 数据目录 schema | 贯穿 |
+| 13 不做 | — | — |
+| 14 验收要点 | §6 测试策略 | M1–M5 |
+
+## 附录 B：验证证据速查（2027-01-01）
+
+- yt-dlp 可执行版本：`2026.10.26`（复制到可写目录后）。
+- ffmpeg：`7.1.1-essentials_build-www.gyan.dev`；读回时长格式 `Duration: HH:MM:SS.ss`。
+- B 站 `BV1GJ411x7h7`：时长 212.393 s；实测下载 30016+30216 → 10,516,158 B；合并后 `Duration: 00:03:32.39`（比值 99.998%）。
+- 直连 `view` 200；代理 `view` 412；未签名 `space/wbi/arc/search` 返回风控 HTML；WBI 需签名。
+- 二维码登录 `generate` 返回 `code=0`，含 `url`、`qrcode_key`。
+- YouTube 代理 200；yt-dlp 报 bot 确认；Hanime 直连超时、代理 403（Cloudflare）；GitHub API 200。

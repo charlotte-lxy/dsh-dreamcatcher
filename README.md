@@ -1,6 +1,6 @@
 # 捕梦网 · DSH DreamCatcher
 
-为 DeepSeek Harness（DSH）左侧边栏添加一个名为“捕梦网”的条目；点击后打开同名分页，分页中央只显示“捕梦网”字样。当前为占位版本，不做其他功能。
+为 DeepSeek Harness（DSH）左侧边栏添加一个名为“捕梦网”的条目；点击后打开同名分页，分页中央只显示“捕梦网”字样。当前为占位版本，不做其他功能。后续功能的开发计划与可行性验证记录见 [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md)（规划中，功能尚未实现）。
 
 > 界面预览待真机验证后补充。
 
