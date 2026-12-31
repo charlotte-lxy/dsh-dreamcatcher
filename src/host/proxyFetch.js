@@ -518,7 +518,13 @@ async function pipeWebStreamToFile(body, filePath, opts) {
         const buf = Buffer.from(chunk)
         bytes += buf.length
         if (!out.write(buf)) {
-          await new Promise((res, rej) => { out.once('drain', res); out.once('error', rej) })
+          // 背压等待：drain 后移除临时 error 监听，避免每个 chunk 累积 once('error') 监听器
+          await new Promise((res, rej) => {
+            const onDrain = () => { out.removeListener('error', onErr); res() }
+            const onErr = (e) => { out.removeListener('drain', onDrain); rej(e) }
+            out.once('drain', onDrain)
+            out.once('error', onErr)
+          })
         }
         if (opts.onProgress) { try { opts.onProgress({ bytes, total: opts.total || 0 }) } catch { /* ignore */ } }
       }
@@ -540,7 +546,7 @@ export async function streamDownload(rawUrl, destPath, opts = {}) {
   fs.mkdirSync(path.dirname(destPath), { recursive: true })
   try {
     let bytes = 0
-    if (!proxyUrl) {
+    if (!proxyUrl || envProxyHandles(proxyUrl)) {
       const signals = []
       if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) signals.push(AbortSignal.timeout(opts.timeoutMs || 600000))
       if (opts.signal) signals.push(opts.signal)

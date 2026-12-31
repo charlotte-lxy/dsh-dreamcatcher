@@ -1434,6 +1434,46 @@ var __dshDreamCatcherClient = (() => {
   // src/client/pages/SettingsPage.jsx
   var React6 = __toESM(__require("react"), 1);
   var h6 = React6.createElement;
+  function clampPercent(p) {
+    const n = Number(p);
+    if (!Number.isFinite(n)) return null;
+    return Math.max(0, Math.min(100, n));
+  }
+  function engineProgressView(ev) {
+    if (!ev) return null;
+    const cur = ev.current === "ffmpeg" ? "ffmpeg" : "yt-dlp";
+    const percent = clampPercent(ev.percent);
+    const phase = ev.phase || "";
+    let title = "正在更新下载引擎…";
+    if (phase === "start") title = "正在准备更新下载引擎…";
+    else if (phase === "download") title = `正在下载 ${cur}…`;
+    else if (phase === "extract") title = `正在解压 ${cur}…`;
+    else if (phase === "done") title = `${cur} 已更新`;
+    else if (phase === "error") title = `更新 ${cur} 失败`;
+    else if (phase === "complete") title = "下载引擎更新完成";
+    const received = Number(ev.received) || 0;
+    const total = Number(ev.total) || 0;
+    const speed = Number(ev.speed) || 0;
+    const eta = Number(ev.eta);
+    const parts = [];
+    if ((phase === "download" || phase === "start" || received > 0) && received > 0) {
+      parts.push(total > 0 ? `${fmtSize(received)} / ${fmtSize(total)}` : fmtSize(received));
+    }
+    if (percent != null && (phase === "download" || phase === "done" || received > 0)) parts.push(fmtPercent(percent));
+    if (speed > 0) parts.push(fmtSpeed(speed));
+    if (phase === "download" && speed > 0 && Number.isFinite(eta) && eta >= 0) parts.push(`剩余 ${fmtEta(eta)}`);
+    return h6(
+      "div",
+      { className: "dc-col", style: { gap: 6 } },
+      h6(
+        "div",
+        { className: "dc-hint", style: { display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" } },
+        h6("span", null, title),
+        h6("span", null, parts.join(" · "))
+      ),
+      h6(Progress, { percent: percent != null ? percent : phase === "done" || phase === "complete" ? 100 : 0 })
+    );
+  }
   function toQrImage(res) {
     if (!res) return "";
     if (typeof res.svg === "string" && res.svg) return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(res.svg)}`;
@@ -1593,8 +1633,13 @@ var __dshDreamCatcherClient = (() => {
       )
     );
   }
-  function SettingsPage({ settings, version, auth, notify, onSettingsChanged, onRefreshAuth, onRefreshSubs }) {
-    const [tab, setTab] = React6.useState("sub");
+  function SettingsPage({ settings, version, auth, notify, onSettingsChanged, onRefreshAuth, onRefreshSubs, tab: tabProp, onTabChange, engineProg, autoUpdateKey, onRefreshVersion, onAutoConsumed }) {
+    const [localTab, setLocalTab] = React6.useState("sub");
+    const tab = tabProp || localTab;
+    const setTab = (t) => {
+      setLocalTab(t);
+      if (onTabChange) onTabChange(t);
+    };
     const [draft, setDraft] = React6.useState(null);
     const [saving, setSaving] = React6.useState(false);
     const [testing, setTesting] = React6.useState(false);
@@ -1604,6 +1649,8 @@ var __dshDreamCatcherClient = (() => {
     const [updErr, setUpdErr] = React6.useState("");
     const [engineBusy, setEngineBusy] = React6.useState(false);
     const [engineRes, setEngineRes] = React6.useState(null);
+    const engineBusyRef = React6.useRef(false);
+    const lastAutoRef = React6.useRef(0);
     const [qrOpen, setQrOpen] = React6.useState(false);
     const [cookieOpen, setCookieOpen] = React6.useState(false);
     const [loggingOut, setLoggingOut] = React6.useState(false);
@@ -1688,6 +1735,8 @@ var __dshDreamCatcherClient = (() => {
       }
     };
     const updateEngine = async () => {
+      if (engineBusyRef.current) return;
+      engineBusyRef.current = true;
       setEngineBusy(true);
       setEngineRes(null);
       try {
@@ -1699,9 +1748,19 @@ var __dshDreamCatcherClient = (() => {
         setEngineRes({ ok: false, error: errText(e) });
         notify(errText(e), "error");
       } finally {
+        engineBusyRef.current = false;
         setEngineBusy(false);
+        onRefreshVersion && onRefreshVersion();
       }
     };
+    React6.useEffect(() => {
+      const key = Number(autoUpdateKey) || 0;
+      if (key > lastAutoRef.current) {
+        lastAutoRef.current = key;
+        updateEngine();
+        onAutoConsumed && onAutoConsumed();
+      }
+    }, [autoUpdateKey]);
     const logout = async () => {
       setLoggingOut(true);
       try {
@@ -1911,6 +1970,7 @@ var __dshDreamCatcherClient = (() => {
             { className: "dc-row" },
             h6(Btn, { onClick: updateEngine, disabled: engineBusy }, engineBusy ? h6(Spinner, { label: "更新中，可能需要几分钟" }) : "更新下载引擎")
           ),
+          engineBusy && engineProg ? engineProgressView(engineProg) : null,
           engineRes ? engineRes.ok === false ? h6(Notice, { tone: "error" }, `下载引擎更新失败：${engineRes.error || engineRes.message || "未知错误"}`) : h6(Notice, { tone: "ok" }, `${engineRes.message || "下载引擎已是最新或更新完成"}${engineRes.version ? `（yt-dlp ${engineRes.version}）` : ""}${engineRes.ffmpeg === false ? "；ffmpeg 不可用" : ""}`) : null
         )
       ),
@@ -2130,6 +2190,11 @@ var __dshDreamCatcherClient = (() => {
     const [toast, setToast] = React8.useState(null);
     const [dialog, setDialog] = React8.useState(null);
     const [subSettingsKey, setSubSettingsKey] = React8.useState(null);
+    const [settingsTab, setSettingsTab] = React8.useState("sub");
+    const [engineProg, setEngineProg] = React8.useState(null);
+    const [engineAutoKey, setEngineAutoKey] = React8.useState(0);
+    const [enginePrompt, setEnginePrompt] = React8.useState(false);
+    const enginePrompted = React8.useRef(false);
     const toastTimer = React8.useRef(0);
     const notify = React8.useCallback((message, kind) => {
       setToast({ message, kind: kind || "info" });
@@ -2151,6 +2216,13 @@ var __dshDreamCatcherClient = (() => {
       } catch {
       }
     }, []);
+    const refreshVersion = React8.useCallback(async () => {
+      try {
+        const v = await rpc("app:version");
+        if (v) setVersion(v);
+      } catch {
+      }
+    }, []);
     React8.useEffect(() => {
       let alive = true;
       const load = async () => {
@@ -2164,7 +2236,14 @@ var __dshDreamCatcherClient = (() => {
         if (s.status === "fulfilled") setSettings(s.value);
         if (t.status === "fulfilled") setTasks(Array.isArray(t.value) ? t.value : []);
         if (sb.status === "fulfilled") setSubs(Array.isArray(sb.value) ? sb.value : []);
-        if (v.status === "fulfilled") setVersion(v.value);
+        if (v.status === "fulfilled") {
+          setVersion(v.value);
+          const eng = v.value && v.value.engines;
+          if (eng && (eng.ytdlp === false || eng.ffmpeg === false) && !enginePrompted.current) {
+            enginePrompted.current = true;
+            setEnginePrompt(true);
+          }
+        }
         if (s.status === "rejected") setBootErr(errText(s.reason));
         setBooting(false);
       };
@@ -2173,7 +2252,15 @@ var __dshDreamCatcherClient = (() => {
       const off = subscribeEvents((channel, args) => {
         if (channel === "tasks") setTasks(Array.isArray(args) ? args : []);
         else if (channel === "subs") setSubs(Array.isArray(args) ? args : []);
-        else if (channel === "subs:auto") {
+        else if (channel === "engine:progress" && args) {
+          setEngineProg(args);
+          if (args.phase === "complete" || args.phase === "error") {
+            rpc("app:version").then((v) => {
+              if (v) setVersion(v);
+            }).catch(() => {
+            });
+          }
+        } else if (channel === "subs:auto") {
           const found = args && args.found || [];
           if (found.length) {
             const n = found.reduce((a, f) => a + (f.fresh && f.fresh.length || 0), 0);
@@ -2195,6 +2282,12 @@ var __dshDreamCatcherClient = (() => {
     const subSettings = subSettingsKey ? subs.find((s) => s.key === subSettingsKey) || null : null;
     const filesTick = React8.useMemo(() => tasks.filter((t) => t.status === "done").length, [tasks]);
     const doneTick = React8.useMemo(() => tasks.filter((t) => t.status === "done" || t.status === "failed" || t.status === "canceled" || t.status === "interrupted").length, [tasks]);
+    const openEngineUpdate = () => {
+      setEnginePrompt(false);
+      setSettingsTab("about");
+      setNav("settings");
+      setEngineAutoKey((k) => k + 1);
+    };
     return h8(
       React8.Fragment,
       null,
@@ -2255,6 +2348,12 @@ var __dshDreamCatcherClient = (() => {
             onSettingsChanged: setSettings,
             onRefreshAuth: refreshAuth,
             onRefreshSubs: reloadSubs,
+            tab: settingsTab,
+            onTabChange: setSettingsTab,
+            engineProg,
+            autoUpdateKey: engineAutoKey,
+            onRefreshVersion: refreshVersion,
+            onAutoConsumed: () => setEngineAutoKey(0),
             onTitleChange: () => {
             }
           })
@@ -2269,7 +2368,32 @@ var __dshDreamCatcherClient = (() => {
         onSaved: () => {
           reloadSubs();
         }
-      })
+      }),
+      enginePrompt && version && version.engines ? h8(
+        Modal,
+        {
+          title: "未检测到下载引擎",
+          onClose: () => setEnginePrompt(false),
+          footer: h8(
+            React8.Fragment,
+            null,
+            h8(Btn, { onClick: () => setEnginePrompt(false) }, "稍后再说"),
+            h8(Btn, { variant: "primary", onClick: openEngineUpdate }, "一键下载并前往设置")
+          )
+        },
+        h8(
+          "div",
+          { className: "dc-col", style: { gap: 10 } },
+          h8("div", null, "捕梦网需要 yt-dlp 与 ffmpeg 才能解析和下载视频，当前尚未安装："),
+          h8(
+            "div",
+            { className: "dc-row", style: { gap: 6, flexWrap: "wrap" } },
+            version.engines.ytdlp === false ? h8(Tag, { tone: "warn" }, "yt-dlp 未安装") : null,
+            version.engines.ffmpeg === false ? h8(Tag, { tone: "warn" }, "ffmpeg 未安装") : null
+          ),
+          h8("div", { className: "dc-hint" }, "点击「一键下载并前往设置」会打开「设置 → 更新」并自动开始下载（需联网，首次约 240 MB）；下载进度会显示在更新卡片中。")
+        )
+      ) : null
     );
   }
 

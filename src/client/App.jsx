@@ -30,6 +30,11 @@ export function App() {
   const [toast, setToast] = React.useState(null)
   const [dialog, setDialog] = React.useState(null)
   const [subSettingsKey, setSubSettingsKey] = React.useState(null)
+  const [settingsTab, setSettingsTab] = React.useState('sub')
+  const [engineProg, setEngineProg] = React.useState(null)
+  const [engineAutoKey, setEngineAutoKey] = React.useState(0)
+  const [enginePrompt, setEnginePrompt] = React.useState(false)
+  const enginePrompted = React.useRef(false)
   const toastTimer = React.useRef(0)
 
   const notify = React.useCallback((message, kind) => {
@@ -52,6 +57,13 @@ export function App() {
     } catch { /* 未登录或网络失败时保持上个状态 */ }
   }, [])
 
+  const refreshVersion = React.useCallback(async () => {
+    try {
+      const v = await rpc('app:version')
+      if (v) setVersion(v)
+    } catch { /* 版本信息刷新失败时忽略 */ }
+  }, [])
+
   React.useEffect(() => {
     let alive = true
     const load = async () => {
@@ -62,7 +74,14 @@ export function App() {
       if (s.status === 'fulfilled') setSettings(s.value)
       if (t.status === 'fulfilled') setTasks(Array.isArray(t.value) ? t.value : [])
       if (sb.status === 'fulfilled') setSubs(Array.isArray(sb.value) ? sb.value : [])
-      if (v.status === 'fulfilled') setVersion(v.value)
+      if (v.status === 'fulfilled') {
+        setVersion(v.value)
+        const eng = v.value && v.value.engines
+        if (eng && (eng.ytdlp === false || eng.ffmpeg === false) && !enginePrompted.current) {
+          enginePrompted.current = true
+          setEnginePrompt(true)
+        }
+      }
       if (s.status === 'rejected') setBootErr(errText(s.reason))
       setBooting(false)
     }
@@ -71,6 +90,12 @@ export function App() {
     const off = subscribeEvents((channel, args) => {
       if (channel === 'tasks') setTasks(Array.isArray(args) ? args : [])
       else if (channel === 'subs') setSubs(Array.isArray(args) ? args : [])
+      else if (channel === 'engine:progress' && args) {
+        setEngineProg(args)
+        if (args.phase === 'complete' || args.phase === 'error') {
+          rpc('app:version').then((v) => { if (v) setVersion(v) }).catch(() => {})
+        }
+      }
       else if (channel === 'subs:auto') {
         const found = (args && args.found) || []
         if (found.length) {
@@ -90,6 +115,13 @@ export function App() {
   const subSettings = subSettingsKey ? subs.find((s) => s.key === subSettingsKey) || null : null
   const filesTick = React.useMemo(() => tasks.filter((t) => t.status === 'done').length, [tasks])
   const doneTick = React.useMemo(() => tasks.filter((t) => t.status === 'done' || t.status === 'failed' || t.status === 'canceled' || t.status === 'interrupted').length, [tasks])
+
+  const openEngineUpdate = () => {
+    setEnginePrompt(false)
+    setSettingsTab('about')
+    setNav('settings')
+    setEngineAutoKey((k) => k + 1)
+  }
 
   return h(React.Fragment, null,
     h('div', { className: 'dc-top' },
@@ -124,6 +156,9 @@ export function App() {
               settings, version, auth, notify,
               onSettingsChanged: setSettings, onRefreshAuth: refreshAuth,
               onRefreshSubs: reloadSubs,
+              tab: settingsTab, onTabChange: setSettingsTab,
+              engineProg, autoUpdateKey: engineAutoKey, onRefreshVersion: refreshVersion,
+              onAutoConsumed: () => setEngineAutoKey(0),
               onTitleChange: () => { },
             }))),
     toast ? h('div', { className: `dc-toast${toast.kind === 'error' ? ' dc-toast-error' : ''}`, role: 'status' }, toast.message) : null,
@@ -133,5 +168,20 @@ export function App() {
       onClose: () => setDialog(null),
       onSaved: () => { reloadSubs() },
     }),
+    enginePrompt && version && version.engines
+      ? h(Modal, {
+        title: '未检测到下载引擎',
+        onClose: () => setEnginePrompt(false),
+        footer: h(React.Fragment, null,
+          h(Btn, { onClick: () => setEnginePrompt(false) }, '稍后再说'),
+          h(Btn, { variant: 'primary', onClick: openEngineUpdate }, '一键下载并前往设置')),
+      },
+        h('div', { className: 'dc-col', style: { gap: 10 } },
+          h('div', null, '捕梦网需要 yt-dlp 与 ffmpeg 才能解析和下载视频，当前尚未安装：'),
+          h('div', { className: 'dc-row', style: { gap: 6, flexWrap: 'wrap' } },
+            version.engines.ytdlp === false ? h(Tag, { tone: 'warn' }, 'yt-dlp 未安装') : null,
+            version.engines.ffmpeg === false ? h(Tag, { tone: 'warn' }, 'ffmpeg 未安装') : null),
+          h('div', { className: 'dc-hint' }, '点击「一键下载并前往设置」会打开「设置 → 更新」并自动开始下载（需联网，首次约 240 MB）；下载进度会显示在更新卡片中。')))
+      : null,
   )
 }

@@ -183,6 +183,11 @@ dsh-dreamcatcher/
 ### 9.6 修复与变更（0.2.2，2027-01-01）
 - **亮色背景上的按钮文字对比度**：DSH 主题的 `--dsw-alias-brand-primary` 在浅色主题下是深色（`bluish-1000`）、深色主题下是亮色（`bluish-50`），且 `src/client/styles.js` 的 `.dc-root button { color: inherit }` 特异性高于 `.dc-btn-primary`，把主按钮文字覆盖为继承色，导致深色主题亮底亮字。修复：新增 `--dc-on-brand`（浅色主题 `#fff`，`body[data-ds-dark-theme]`/`[data-ds-dark-theme]` 下 `#111214`）；把按钮默认规则改为低特异性 `:where(button)`；`.dc-btn` 显式使用 `--dc-text`；`.dc-btn-primary`、`.dc-badge-num.is-on`、`.dc-seg-btn.is-active` 统一改用 `--dc-on-brand`。
 
+### 9.7 新功能（0.2.3，2027-01-01）
+- **下载引擎更新进度**：`src/host/proxyFetch.js` 导出 `streamDownload()` 流式写入 `.part` 并回调 `onProgress`（本地分块下载测试 3/3 次进度事件、中断清理 `.part` 通过）；`src/host/ytdlp.js` 的 `downloadTo/updateYtDlp/updateFfmpeg/updateEngines` 改为流式下载并逐步发出进度事件（phase: start / download / extract / done / error / complete，含 current、percent、received、total、speed、eta）；`src/host/app.js` 把事件经 SSE `engine:progress` 广播；`src/client/App.jsx` 订阅并在设置页展示进度条、大小、百分比、速度、剩余时间。`yt-dlp` 真实更新已实测收到 200,000 字节起的进度事件（9.5%→100%，约 4.5 MB/s）；`ffmpeg` 失败分支实测发出 error 事件。
+- **缺失引擎启动提示**：`app:version` 返回的 `engines` 中 `ytdlp`/`ffmpeg` 任一为 false 时，`App.jsx` 在启动后弹出「未检测到下载引擎」弹窗；「一键下载并前往设置」把设置页切到「更新」标签并递增 `autoUpdateKey`，`SettingsPage.jsx` 消费后自动调用 `engine:update`，更新结束后刷新 `app:version`。
+- 版本：`package.json` 0.2.3；`node scripts/build-client.mjs`（client.js 115.2kb）、`node --check client.js`、`node scripts/self-test.mjs`、`node src/host/selftest.mjs`（28 组）全部通过。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。

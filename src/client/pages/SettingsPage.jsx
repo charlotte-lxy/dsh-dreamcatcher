@@ -1,9 +1,46 @@
 'use strict'
 import * as React from 'react'
-import { rpc, errText, fmtTime } from '../api.js'
-import { Btn, Field, SegTabs, Notice, Spinner, Modal, Tag, Thumb } from '../ui.jsx'
+import { rpc, errText, fmtTime, fmtSize, fmtPercent, fmtSpeed, fmtEta } from '../api.js'
+import { Btn, Field, SegTabs, Notice, Spinner, Modal, Tag, Thumb, Progress } from '../ui.jsx'
 
 const h = React.createElement
+
+function clampPercent(p) {
+  const n = Number(p)
+  if (!Number.isFinite(n)) return null
+  return Math.max(0, Math.min(100, n))
+}
+
+// 引擎更新进度（由宿主通过 SSE 的 engine:progress 事件推送）
+function engineProgressView(ev) {
+  if (!ev) return null
+  const cur = ev.current === 'ffmpeg' ? 'ffmpeg' : 'yt-dlp'
+  const percent = clampPercent(ev.percent)
+  const phase = ev.phase || ''
+  let title = '正在更新下载引擎…'
+  if (phase === 'start') title = '正在准备更新下载引擎…'
+  else if (phase === 'download') title = `正在下载 ${cur}…`
+  else if (phase === 'extract') title = `正在解压 ${cur}…`
+  else if (phase === 'done') title = `${cur} 已更新`
+  else if (phase === 'error') title = `更新 ${cur} 失败`
+  else if (phase === 'complete') title = '下载引擎更新完成'
+  const received = Number(ev.received) || 0
+  const total = Number(ev.total) || 0
+  const speed = Number(ev.speed) || 0
+  const eta = Number(ev.eta)
+  const parts = []
+  if ((phase === 'download' || phase === 'start' || received > 0) && received > 0) {
+    parts.push(total > 0 ? `${fmtSize(received)} / ${fmtSize(total)}` : fmtSize(received))
+  }
+  if (percent != null && (phase === 'download' || phase === 'done' || received > 0)) parts.push(fmtPercent(percent))
+  if (speed > 0) parts.push(fmtSpeed(speed))
+  if (phase === 'download' && speed > 0 && Number.isFinite(eta) && eta >= 0) parts.push(`剩余 ${fmtEta(eta)}`)
+  return h('div', { className: 'dc-col', style: { gap: 6 } },
+    h('div', { className: 'dc-hint', style: { display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
+      h('span', null, title),
+      h('span', null, parts.join(' · '))),
+    h(Progress, { percent: percent != null ? percent : (phase === 'done' || phase === 'complete' ? 100 : 0) }))
+}
 
 function toQrImage(res) {
   if (!res) return ''
@@ -144,8 +181,10 @@ function CookieDialog({ notify, onClose, onLoggedIn }) {
     })))
 }
 
-export function SettingsPage({ settings, version, auth, notify, onSettingsChanged, onRefreshAuth, onRefreshSubs }) {
-  const [tab, setTab] = React.useState('sub')
+export function SettingsPage({ settings, version, auth, notify, onSettingsChanged, onRefreshAuth, onRefreshSubs, tab: tabProp, onTabChange, engineProg, autoUpdateKey, onRefreshVersion, onAutoConsumed }) {
+  const [localTab, setLocalTab] = React.useState('sub')
+  const tab = tabProp || localTab
+  const setTab = (t) => { setLocalTab(t); if (onTabChange) onTabChange(t) }
   const [draft, setDraft] = React.useState(null)
   const [saving, setSaving] = React.useState(false)
   const [testing, setTesting] = React.useState(false)
@@ -155,6 +194,8 @@ export function SettingsPage({ settings, version, auth, notify, onSettingsChange
   const [updErr, setUpdErr] = React.useState('')
   const [engineBusy, setEngineBusy] = React.useState(false)
   const [engineRes, setEngineRes] = React.useState(null)
+  const engineBusyRef = React.useRef(false)
+  const lastAutoRef = React.useRef(0)
   const [qrOpen, setQrOpen] = React.useState(false)
   const [cookieOpen, setCookieOpen] = React.useState(false)
   const [loggingOut, setLoggingOut] = React.useState(false)
@@ -225,6 +266,8 @@ export function SettingsPage({ settings, version, auth, notify, onSettingsChange
   }
 
   const updateEngine = async () => {
+    if (engineBusyRef.current) return
+    engineBusyRef.current = true
     setEngineBusy(true)
     setEngineRes(null)
     try {
@@ -235,8 +278,22 @@ export function SettingsPage({ settings, version, auth, notify, onSettingsChange
     } catch (e) {
       setEngineRes({ ok: false, error: errText(e) })
       notify(errText(e), 'error')
-    } finally { setEngineBusy(false) }
+    } finally {
+      engineBusyRef.current = false
+      setEngineBusy(false)
+      onRefreshVersion && onRefreshVersion()
+    }
   }
+
+  // 「一键下载并前往设置」：App 递增 autoUpdateKey 后在此自动开始更新，消费后归零避免重新挂载时重复触发
+  React.useEffect(() => {
+    const key = Number(autoUpdateKey) || 0
+    if (key > lastAutoRef.current) {
+      lastAutoRef.current = key
+      updateEngine()
+      onAutoConsumed && onAutoConsumed()
+    }
+  }, [autoUpdateKey])
 
   const logout = async () => {
     setLoggingOut(true)
@@ -373,6 +430,7 @@ export function SettingsPage({ settings, version, auth, notify, onSettingsChange
         h('div', { className: 'dc-hint' }, '流媒体解析与下载依赖插件数据目录下的 yt-dlp 与 ffmpeg。点击「更新下载引擎」会从 GitHub 检查并更新 yt-dlp（以及替换缺失的 ffmpeg）；首次使用若引擎不存在也会自动补齐，需联网下载。'),
         h('div', { className: 'dc-row' },
           h(Btn, { onClick: updateEngine, disabled: engineBusy }, engineBusy ? h(Spinner, { label: '更新中，可能需要几分钟' }) : '更新下载引擎')),
+        engineBusy && engineProg ? engineProgressView(engineProg) : null,
         engineRes
           ? (engineRes.ok === false
             ? h(Notice, { tone: 'error' }, `下载引擎更新失败：${engineRes.error || engineRes.message || '未知错误'}`)

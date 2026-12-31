@@ -407,7 +407,9 @@ export class App {
     if (this._engineBusy) throw new Error('引擎正在更新中，请稍候')
     this._engineBusy = true
     try {
-      return await ytdlp.updateEngines(this.paths, this._settingsRaw, engine)
+      return await ytdlp.updateEngines(this.paths, this._settingsRaw, engine, (ev) => {
+        this.broadcast('engine:progress', ev)
+      })
     } finally {
       this._engineBusy = false
     }

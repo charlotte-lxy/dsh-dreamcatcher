@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { enginePaths, engineStatus, writeJsonAtomic } from './store.js'
-import { resolveProxyFor, siteFetch } from './proxyFetch.js'
+import { resolveProxyFor, siteFetch, streamDownload } from './proxyFetch.js'
 import { extractZipToFile } from './zip.js'
 
 export const ENGINE_MISSING_MESSAGE = '下载引擎未就绪，请在「设置 → 更新」点击更新引擎'
@@ -174,82 +174,53 @@ export function formatFromInfo(info, opts = {}) {
 // 引擎更新
 // ---------------------------------------------------------------------------
 
-async function downloadTo(url, file, opts = {}) {
-  const settings = opts.settings || {}
-  const part = `${file}.part`
+export async function downloadTo(url, file, opts = {}) {
   let res
   try {
-    res = await siteFetch(url, { settings, timeoutMs: opts.timeoutMs || 600000, followRedirects: true })
+    res = await streamDownload(url, file, {
+      settings: opts.settings || {},
+      timeoutMs: opts.timeoutMs || 600000,
+      onProgress: opts.onProgress,
+    })
   } catch (err) {
-    throw new Error(`引擎下载失败：${err && err.message ? err.message : err}`)
+    const raw = err && err.message ? err.message : String(err)
+    if (/保存文件失败|替换/.test(raw)) throw new Error(`无法替换引擎文件（可能正在被占用）：${raw}`)
+    if (/^引擎下载失败：|^引擎下载中断：/.test(raw)) throw err
+    throw new Error(`引擎下载失败：${raw.replace(/^下载失败：/, '')}`)
   }
-  if (!res.ok) throw new Error(`引擎下载失败：服务器返回 HTTP ${res.status}`)
-  let buf
-  try {
-    const ab = await res.arrayBuffer()
-    buf = Buffer.from(ab)
-  } catch (err) {
-    throw new Error(`引擎下载中断：${err && err.message ? err.message : err}`)
-  }
-  if (!buf.length) throw new Error('引擎下载失败：文件为空')
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(part, buf)
-    try {
-      fs.renameSync(part, file)
-    } catch (err) {
-      throw new Error(`无法替换引擎文件（可能正在被占用）：${err && err.message ? err.message : err}`)
-    }
-  } finally {
-    try { if (fs.existsSync(part)) fs.unlinkSync(part) } catch { /* ignore */ }
-  }
-  return buf.length
-}
-
-async function updateYtDlp(paths, settings) {
-  const { ytdlpPath } = enginePaths(paths)
-  const bytes = await downloadTo(YTDLP_URL, ytdlpPath, { settings, timeoutMs: 300000 })
+  const bytes = Number(res && res.bytes) || 0
+  if (!bytes) throw new Error('引擎下载失败：文件为空')
   return bytes
 }
 
-async function updateFfmpeg(paths, settings) {
+async function updateYtDlp(paths, settings, onProgress) {
+  const { ytdlpPath } = enginePaths(paths)
+  const bytes = await downloadTo(YTDLP_URL, ytdlpPath, { settings, timeoutMs: 300000, onProgress })
+  return bytes
+}
+
+async function updateFfmpeg(paths, settings, onProgress, onPhase) {
   const { ffmpegPath } = enginePaths(paths)
   const dir = path.dirname(ffmpegPath)
   const zipPath = path.join(paths.tmp || dir, `ffmpeg-${Date.now()}.zip`)
-  const part = `${zipPath}.part`
+  const outPart = `${ffmpegPath}.part`
   try {
-    let res
+    const bytes = await downloadTo(FFMPEG_ZIP_URL, zipPath, { settings, timeoutMs: 900000, onProgress })
+    if (typeof onPhase === 'function') { try { onPhase('extract') } catch { /* ignore */ } }
     try {
-      res = await siteFetch(FFMPEG_ZIP_URL, { settings, timeoutMs: 900000 })
+      const { data } = extractZipFileFromPath(zipPath, (name) => /(^|\/)ffmpeg\.exe$/i.test(name))
+      fs.writeFileSync(outPart, data)
     } catch (err) {
-      throw new Error(`ffmpeg 下载失败：${err && err.message ? err.message : err}`)
+      throw new Error(`ffmpeg 解压失败：${err && err.message ? err.message : err}`)
     }
-    if (!res.ok) throw new Error(`ffmpeg 下载失败：服务器返回 HTTP ${res.status}`)
-    let buf
-    try { buf = Buffer.from(await res.arrayBuffer()) } catch (err) {
-      throw new Error(`ffmpeg 下载中断：${err && err.message ? err.message : err}`)
-    }
-    if (!buf.length) throw new Error('ffmpeg 下载失败：文件为空')
-    fs.writeFileSync(part, buf)
-    const outPart = `${ffmpegPath}.part`
     try {
-      try {
-        const { data } = extractZipFileFromPath(part, (name) => /(^|\/)ffmpeg\.exe$/i.test(name))
-        fs.writeFileSync(outPart, data)
-      } catch (err) {
-        throw new Error(`ffmpeg 解压失败：${err && err.message ? err.message : err}`)
-      }
-      try {
-        fs.renameSync(outPart, ffmpegPath)
-      } catch (err) {
-        throw new Error(`无法替换 ffmpeg（可能正在被占用）：${err && err.message ? err.message : err}`)
-      }
-    } finally {
-      try { if (fs.existsSync(outPart)) fs.unlinkSync(outPart) } catch { /* ignore */ }
+      fs.renameSync(outPart, ffmpegPath)
+    } catch (err) {
+      throw new Error(`无法替换 ffmpeg（可能正在被占用）：${err && err.message ? err.message : err}`)
     }
-    return buf.length
+    return bytes
   } finally {
-    try { if (fs.existsSync(part)) fs.unlinkSync(part) } catch { /* ignore */ }
+    try { if (fs.existsSync(outPart)) fs.unlinkSync(outPart) } catch { /* ignore */ }
     try { if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath) } catch { /* ignore */ }
   }
 }
@@ -259,20 +230,71 @@ function extractZipFileFromPath(zipPath, matcher) {
   return extractZipFile(fs.readFileSync(zipPath), matcher)
 }
 
-export async function updateEngines(paths, settings, engine) {
+export async function updateEngines(paths, settings, engine, onEvent) {
   const target = engine || 'all'
   if (!['yt-dlp', 'ffmpeg', 'all'].includes(target)) throw new Error('不支持的引擎类型，仅支持 yt-dlp、ffmpeg 或 all')
+  const emit = (ev) => {
+    if (typeof onEvent !== 'function') return
+    try { onEvent(ev) } catch { /* ignore */ }
+  }
   const msgs = []
-  if (target === 'yt-dlp' || target === 'all') {
-    await updateYtDlp(paths, settings)
-    msgs.push('yt-dlp 已更新')
+  let current = target === 'ffmpeg' ? 'ffmpeg' : 'yt-dlp'
+  let startAt = Date.now()
+  let lastEmitAt = 0
+  let lastBytes = 0
+  let lastTotal = 0
+  const progress = (p) => {
+    const now = Date.now()
+    const received = Number(p && p.bytes) || 0
+    const total = Number(p && p.total) || 0
+    lastBytes = received
+    lastTotal = total
+    if (now - lastEmitAt < 250 && !(total && received >= total)) return
+    lastEmitAt = now
+    const elapsed = Math.max(0.001, (now - startAt) / 1000)
+    const speed = received / elapsed
+    emit({
+      running: true, engine: target, current, phase: 'download',
+      percent: total > 0 ? Math.max(0, Math.min(100, (received / total) * 100)) : null,
+      received, total, speed,
+      eta: total > 0 && speed > 0 ? Math.max(0, (total - received) / speed) : null,
+    })
   }
-  if (target === 'ffmpeg' || target === 'all') {
-    await updateFfmpeg(paths, settings)
-    msgs.push('ffmpeg 已更新')
+  const begin = (cur) => {
+    current = cur
+    startAt = Date.now()
+    lastEmitAt = 0
+    lastBytes = 0
+    lastTotal = 0
+    emit({ running: true, engine: target, current: cur, phase: 'download', percent: 0, received: 0, total: 0, speed: 0, eta: null })
   }
-  const engines = engineStatus(enginePaths(paths))
-  return { ok: true, engines, message: msgs.join('，') || '引擎已更新' }
+  emit({ running: true, engine: target, current, phase: 'start', percent: 0, received: 0, total: 0, speed: 0, eta: null })
+  try {
+    if (target === 'yt-dlp' || target === 'all') {
+      begin('yt-dlp')
+      const bytes = await updateYtDlp(paths, settings, progress)
+      emit({ running: true, engine: target, current: 'yt-dlp', phase: 'done', percent: 100, received: bytes, total: bytes, speed: 0, eta: 0 })
+      msgs.push('yt-dlp 已更新')
+    }
+    if (target === 'ffmpeg' || target === 'all') {
+      begin('ffmpeg')
+      const bytes = await updateFfmpeg(paths, settings, progress, (phase) => {
+        if (phase === 'extract') {
+          emit({ running: true, engine: target, current: 'ffmpeg', phase: 'extract', percent: 100, received: lastBytes, total: lastTotal || lastBytes, speed: 0, eta: 0 })
+        }
+      })
+      emit({ running: true, engine: target, current: 'ffmpeg', phase: 'done', percent: 100, received: bytes, total: bytes, speed: 0, eta: 0 })
+      msgs.push('ffmpeg 已更新')
+    }
+    const engines = engineStatus(enginePaths(paths))
+    const message = msgs.join('，') || '引擎已更新'
+    emit({ running: false, engine: target, phase: 'complete', ok: true, percent: 100, message, engines })
+    return { ok: true, engines, message }
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err)
+    emit({ running: false, engine: target, phase: 'error', ok: false, error: message, message })
+    throw err
+  }
 }
 
 export { enginePaths, engineStatus, writeJsonAtomic }

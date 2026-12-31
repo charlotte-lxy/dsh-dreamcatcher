@@ -93,6 +93,8 @@ npm run test:host    # 宿主侧自检（不联网）
 
 0.2.2 修复深色主题下「背景为亮色的按钮文字也是亮色」看不清的问题：新增 `--dc-on-brand` 变量，浅色主题（品牌色为深色）下用白字、深色主题（品牌色为亮色）下改用深色字；同时修正 `.dc-root button { color: inherit }` 覆盖具体按钮类颜色的问题，主按钮、激活态分段按钮和数字角标统一使用该变量。
 
+0.2.3 两项更新体验改进：点击「更新下载引擎」时，设置页实时显示下载进度（当前引擎、已下载 / 总大小、百分比、速度、剩余时间，ffmpeg 解压阶段有状态提示）；启动时若检测到 yt-dlp 或 ffmpeg 未安装，会自动弹出提示，点击「一键下载并前往设置」会跳到「设置 → 更新」并自动开始下载。
+
 ## 上架 dsh-market 准备
 
 dsh-market 的插件列表来自精选仓库 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)：向它提交 PR，在 `data/plugins/` 新增一个 YAML 条目，合并后 dsh-market 通常会在一天内收录，之后就能在市场里搜到并一键安装。
