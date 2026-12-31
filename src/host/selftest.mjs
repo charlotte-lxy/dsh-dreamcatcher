@@ -1,0 +1,445 @@
+// 宿主侧自测：node src/host/selftest.mjs
+// 使用系统临时目录下的随机 HOME，不触碰真实数据目录；可在无网络环境运行
+// （设置 SELFTEST_SKIP_NETWORK=1 跳过依赖外网的 update:check 与 importCookies 验证）。
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import http from 'node:http'
+import crypto from 'node:crypto'
+
+const HOME = path.join(os.tmpdir(), 'dsh-dc-selftest-' + crypto.randomBytes(6).toString('hex'))
+process.env.DSH_DREAMCATCHER_HOME = HOME
+const skipNetwork = process.env.SELFTEST_SKIP_NETWORK === '1'
+
+let passedGroups = 0
+function ok(label) {
+  passedGroups++
+  console.log(`  ✓ ${label}`)
+}
+
+const { getApp, releaseApp, detectSite, compareVersions } = await import('./app.js')
+const { ensureDirs } = await import('./store.js')
+const { readCookieJar } = await import('./auth.js')
+const { loadSubscriptions, saveSubscriptions } = await import('./subscriptions.js')
+const plugin = await import('../../index.js')
+
+let server = null
+let ac = null
+let appRef = null
+
+try {
+  // 1. 根入口导出
+  assert.equal(typeof plugin.apply, 'function')
+  assert.ok(Array.isArray(plugin.inject))
+  assert.ok(plugin.inject.includes('webServer'))
+  assert.equal(plugin.RPC_PATH, '/api/dsh-dreamcatcher/rpc')
+  assert.equal(plugin.EVENTS_PATH, '/api/dsh-dreamcatcher/events')
+  ok('index.js 导出 apply / inject=[webServer] / 路由路径常量')
+
+  // 2. 首次启动建目录
+  const paths = ensureDirs()
+  assert.equal(paths.home, HOME)
+  for (const sub of ['data', 'downloads', 'bin', 'tmp', 'logs']) {
+    assert.ok(fs.existsSync(path.join(HOME, sub)), `缺少子目录 ${sub}`)
+  }
+  ok('首次启动自动创建 data/downloads/bin/tmp/logs')
+
+  // 3. app:version
+  const app = getApp()
+  appRef = app
+  let r = await app.rpc({ channel: 'app:version' })
+  assert.equal(r.ok, true)
+  assert.equal(typeof r.result.version, 'string')
+  assert.ok(r.result.version.length > 0)
+  assert.equal(r.result.dataDir, HOME)
+  assert.equal(typeof r.result.downloadDir, 'string')
+  assert.ok(fs.existsSync(r.result.downloadDir))
+  assert.equal(typeof r.result.engines.ytdlp, 'boolean')
+  assert.equal(typeof r.result.engines.ffmpeg, 'boolean')
+  assert.equal(typeof r.result.engines.ytdlpPath, 'string')
+  assert.equal(typeof r.result.engines.ffmpegPath, 'string')
+  ok('app:version 返回 version/dataDir/downloadDir/engines')
+
+  // 4. settings:get 默认值
+  r = await app.rpc({ channel: 'settings:get' })
+  assert.equal(r.ok, true)
+  assert.deepEqual(r.result, {
+    proxyMode: 'system',
+    proxyUrl: '',
+    downloadDir: '',
+    concurrency: 2,
+    maxSpeed: 0,
+    subAutoCheck: false,
+    subCheckInterval: 60,
+  })
+  ok('settings:get 默认设置正确')
+
+  // 5. settings:set clamp + 持久化
+  r = await app.rpc({
+    channel: 'settings:set',
+    args: { concurrency: 99, maxSpeed: 123, subCheckInterval: 1, proxyMode: 'direct', proxyUrl: 'http://127.0.0.1:7890' },
+  })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.concurrency, 10)
+  assert.equal(r.result.maxSpeed, 123)
+  assert.equal(r.result.subCheckInterval, 5)
+  assert.equal(r.result.proxyMode, 'direct')
+  assert.equal(r.result.proxyUrl, 'http://127.0.0.1:7890')
+
+  r = await app.rpc({ channel: 'settings:set', args: { concurrency: 0, maxSpeed: -5, subCheckInterval: 99999 } })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.concurrency, 1)
+  assert.equal(r.result.maxSpeed, 0)
+  assert.equal(r.result.subCheckInterval, 1440)
+
+  // 重新读取，确认已落盘
+  r = await app.rpc({ channel: 'settings:get' })
+  assert.equal(r.result.concurrency, 1)
+  assert.equal(r.result.subCheckInterval, 1440)
+  assert.equal(r.result.proxyMode, 'direct')
+
+  // 非法值报错
+  r = await app.rpc({ channel: 'settings:set', args: { proxyMode: 'bogus' } })
+  assert.equal(r.ok, false)
+  assert.ok(r.error.message.length > 0)
+  r = await app.rpc({ channel: 'settings:set', args: { concurrency: 'abc' } })
+  assert.equal(r.ok, false)
+  assert.ok(r.error.message.length > 0)
+  r = await app.rpc({ channel: 'settings:set', args: { proxyUrl: 'not-a-proxy' } })
+  assert.equal(r.ok, false)
+  assert.ok(r.error.message.length > 0)
+
+  // 恢复默认
+  r = await app.rpc({
+    channel: 'settings:set',
+    args: { concurrency: 2, maxSpeed: 0, subCheckInterval: 60, proxyMode: 'system', proxyUrl: '' },
+  })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.proxyMode, 'system')
+  assert.equal(r.result.proxyUrl, '')
+  ok('settings:set 校验/clamp/持久化/非法值报错')
+
+  // 6. 纯逻辑频道
+  r = await app.rpc({ channel: 'tasks:list' })
+  assert.equal(r.ok, true)
+  assert.ok(Array.isArray(r.result))
+  assert.equal(r.result.length, 0)
+  ok('tasks:list 返回空数组')
+
+  r = await app.rpc({ channel: 'files:list' })
+  assert.equal(r.ok, true)
+  assert.equal(typeof r.result.root, 'string')
+  assert.ok(Array.isArray(r.result.files))
+  assert.equal(r.result.files.length, 0)
+  ok('files:list 返回 {root, files}')
+
+  r = await app.rpc({ channel: 'subs:list' })
+  assert.equal(r.ok, true)
+  assert.ok(Array.isArray(r.result))
+  assert.equal(r.result.length, 0)
+  ok('subs:list 返回空数组')
+
+  r = await app.rpc({ channel: 'folders:list', args: { path: HOME } })
+  assert.equal(r.ok, true)
+  assert.ok(Array.isArray(r.result.folders))
+  const names = r.result.folders.map((f) => f.name)
+  assert.ok(names.includes('downloads'))
+  assert.ok(names.includes('data'))
+  ok('folders:list 列出子目录')
+
+  r = await app.rpc({ channel: 'tags:tagAll' })
+  assert.equal(r.ok, true)
+  for (const k of ['total', 'targets', 'tagged', 'empty', 'failed', 'already', 'unrecognized']) {
+    assert.equal(typeof r.result[k], 'number', `tags:tagAll 缺少计数字段 ${k}`)
+  }
+  assert.equal(r.result.total, 0)
+  ok('tags:tagAll 空目录返回计数结构')
+
+  // 7. 认证
+  r = await app.rpc({ channel: 'auth:status' })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.loggedIn, false)
+  ok('auth:status 无 cookie 时 loggedIn=false')
+
+  r = await app.rpc({ channel: 'auth:importCookies', args: { cookie: 'bili_jct=abc' } })
+  assert.equal(r.ok, false)
+  assert.match(r.error.message, /SESSDATA/)
+  ok('auth:importCookies 缺 SESSDATA 报错')
+
+  if (!skipNetwork) {
+    r = await app.rpc({
+      channel: 'auth:importCookies',
+      args: { cookie: 'SESSDATA=demo; bili_jct=xyz; DedeUserID=123; DedeUserID__ckMd5=m' },
+    })
+    assert.equal(r.ok, true)
+    assert.equal(typeof r.result.loggedIn, 'boolean')
+    const jar = readCookieJar(paths)
+    assert.ok(jar.some((c) => c.name === 'SESSDATA' && c.value === 'demo'))
+    assert.ok(jar.some((c) => c.name === 'bili_jct' && c.value === 'xyz'))
+    ok('auth:importCookies 写入 Netscape cookie 文件')
+
+    r = await app.rpc({ channel: 'auth:logout' })
+    assert.equal(r.ok, true)
+    assert.equal(r.result.ok, true)
+    assert.equal(fs.existsSync(paths.cookieFile), false)
+    r = await app.rpc({ channel: 'auth:status' })
+    assert.equal(r.result.loggedIn, false)
+    ok('auth:logout 删除 cookie 文件')
+  } else {
+    console.log('  - 跳过依赖外网的 auth:importCookies 成功路径（SELFTEST_SKIP_NETWORK=1）')
+  }
+
+  // 8. update:check（容忍网络失败）
+  if (!skipNetwork) {
+    r = await app.rpc({ channel: 'update:check' })
+    assert.equal(r.ok, true)
+    assert.equal(typeof r.result.current, 'string')
+    assert.equal(typeof r.result.hasUpdate, 'boolean')
+    assert.ok(r.result.latest === null || typeof r.result.latest === 'string')
+    if (r.result.error) assert.equal(typeof r.result.error, 'string')
+    else console.log(`  - update:check 最新版本：${r.result.latest}`)
+    ok('update:check 返回检查结构（网络失败也返回 error 字段）')
+  } else {
+    console.log('  - 跳过 update:check（SELFTEST_SKIP_NETWORK=1）')
+  }
+
+  // 9. 参数校验与纯函数
+  r = await app.rpc({ channel: 'no:such' })
+  assert.equal(r.ok, false)
+  assert.match(r.error.message, /未知频道/)
+  r = await app.rpc({ channel: 'video:probe', args: {} })
+  assert.equal(r.ok, false)
+  assert.ok(r.error.message.length > 0)
+  r = await app.rpc({ channel: 'video:probe', args: { url: 'not a url' } })
+  assert.equal(r.ok, false)
+  r = await app.rpc({ channel: 'video:probe', args: { url: 'https://space.bilibili.com/12345/video' } })
+  assert.equal(r.ok, false)
+  assert.ok(/UP 主空间/.test(r.error.message))
+  r = await app.rpc({ channel: 'video:cancel', args: { id: 'nope' } })
+  assert.equal(r.ok, false)
+  assert.ok(r.error.message.length > 0)
+  r = await app.rpc({ channel: 'tasks:list', args: [] })
+  assert.equal(r.ok, false)
+  r = await app.rpc({ channel: 'subs:settings', args: { key: 'x:up:1', name: 'abc' } })
+  assert.equal(r.ok, false)
+  assert.ok(r.error.message.length > 0)
+  ok('非法参数 / 未知频道 / 缺 key 均返回 ok:false 与中文 message')
+
+  // 订阅设置与删除（离线，不触发网络）
+  const subList = loadSubscriptions(paths)
+  assert.ok(Array.isArray(subList))
+  subList.push({
+    key: 'bilibili:up:1',
+    site: 'bilibili',
+    type: 'up',
+    mid: '1',
+    url: 'https://space.bilibili.com/1',
+    name: '测试 UP 主',
+    face: '',
+    filter: 'all',
+    latestOnly: false,
+    autoDownload: false,
+    ignored: [],
+    updates: [],
+    addedAt: Date.now(),
+    lastCheckAt: null,
+    lastCount: 0,
+    lastMissing: 0,
+  })
+  saveSubscriptions(paths, subList)
+  r = await app.rpc({ channel: 'subs:list' })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.length, 1)
+  assert.equal(r.result[0].key, 'bilibili:up:1')
+
+  r = await app.rpc({ channel: 'subs:settings', args: { key: 'bilibili:up:1', name: 'a'.repeat(61) } })
+  assert.equal(r.ok, false)
+  assert.match(r.error.message, /60/)
+  r = await app.rpc({ channel: 'subs:settings', args: { key: 'bilibili:up:1', filter: 'bogus' } })
+  assert.equal(r.ok, false)
+  r = await app.rpc({
+    channel: 'subs:settings',
+    args: { key: 'bilibili:up:1', name: '新名字', filter: 'normal', latestOnly: true, autoDownload: true },
+  })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.name, '新名字')
+  assert.equal(r.result.filter, 'normal')
+  assert.equal(r.result.latestOnly, true)
+  assert.equal(r.result.autoDownload, true)
+  ok('subs:settings 校验 name≤60 / filter 并保存设置')
+
+  r = await app.rpc({ channel: 'subs:ignore', args: { key: 'bilibili:up:1', ids: ['BV1xx411c7mD'] } })
+  assert.equal(r.ok, true)
+  assert.ok(Array.isArray(r.result.ignored))
+  assert.ok(r.result.ignored.some((x) => x.id === 'BV1xx411c7mD'))
+  assert.equal(typeof r.result.ignored[0].ignoredAt, 'number')
+  ok('subs:ignore 写入 ignored 条目（无缓存数据时以 id 兜底）')
+
+  r = await app.rpc({ channel: 'subs:remove', args: { key: 'bilibili:up:1' } })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.ok, true)
+  r = await app.rpc({ channel: 'subs:list' })
+  assert.equal(r.result.length, 0)
+  ok('subs:remove 删除订阅（不删除文件）')
+
+  assert.equal(detectSite('https://www.bilibili.com/video/BV1xx411c7mD'), 'bilibili')
+  assert.equal(detectSite('https://b23.tv/abc'), 'bilibili')
+  assert.equal(detectSite('https://hanime1.me/watch?v=123'), 'hanime')
+  assert.equal(detectSite('https://www.youtube.com/watch?v=abc'), 'youtube')
+  assert.equal(detectSite('https://example.com/x'), 'other')
+  assert.equal(compareVersions('0.2.0', '0.1.0'), 1)
+  assert.equal(compareVersions('0.1.0', '0.1.0'), 0)
+  assert.equal(compareVersions('0.1.0', 'v0.2.0'), -1)
+  ok('detectSite / compareVersions 纯函数')
+
+  // 10. mock ctx 验证路由注册与 HTTP 契约
+  const registrations = []
+  const teardowns = []
+  const mockCtx = {
+    webServer: {
+      register(def) {
+        registrations.push(def)
+        return () => { def.disposed = true }
+      },
+    },
+    effect(fn) {
+      const t = fn()
+      assert.equal(typeof t, 'function')
+      teardowns.push(t)
+    },
+  }
+  plugin.apply(mockCtx)
+  assert.equal(registrations.length, 2)
+  const rpcDef = registrations.find((d) => d.path === '/api/dsh-dreamcatcher/rpc')
+  const evDef = registrations.find((d) => d.path === '/api/dsh-dreamcatcher/events')
+  assert.ok(rpcDef && evDef)
+  for (const d of registrations) {
+    assert.equal(d.kind, 'exact')
+    assert.equal(typeof d.handler, 'function')
+  }
+  assert.equal(app.rpc({ channel: 'app:version' }) instanceof Promise, true)
+  assert.equal(getApp(), app)
+  ok('mock ctx：register 恰好 2 次，含 rpc 与 events，kind=exact，effect 注册 teardown')
+
+  server = http.createServer((req, res) => {
+    const pathname = (req.url || '').split('?')[0]
+    if (pathname === '/api/dsh-dreamcatcher/rpc') return rpcDef.handler(req, res)
+    if (pathname === '/api/dsh-dreamcatcher/events') return evDef.handler(req, res)
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+    res.end('not found')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+
+  let resp = await fetch(base + '/api/dsh-dreamcatcher/rpc', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'app:version', args: {} }),
+  })
+  assert.equal(resp.status, 200)
+  let json = await resp.json()
+  assert.equal(json.ok, true)
+  assert.equal(json.result.dataDir, HOME)
+  ok('HTTP POST /rpc：合法请求返回 200 {ok:true,result}')
+
+  resp = await fetch(base + '/api/dsh-dreamcatcher/rpc', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{not json',
+  })
+  assert.equal(resp.status, 400)
+  json = await resp.json()
+  assert.equal(json.ok, false)
+  assert.ok(json.error.message.length > 0)
+  ok('HTTP POST /rpc：非法 JSON 返回 400 + ok:false')
+
+  resp = await fetch(base + '/api/dsh-dreamcatcher/rpc', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: 'video:cancel', args: { id: 'nope' } }),
+  })
+  assert.equal(resp.status, 200)
+  json = await resp.json()
+  assert.equal(json.ok, false)
+  assert.ok(json.error.message.length > 0)
+  ok('HTTP POST /rpc：业务错误返回 200 + ok:false')
+
+  resp = await fetch(base + '/api/dsh-dreamcatcher/rpc')
+  assert.equal(resp.status, 405)
+  await resp.text()
+  ok('HTTP GET /rpc：返回 405')
+
+  // SSE
+  ac = new AbortController()
+  resp = await fetch(base + '/api/dsh-dreamcatcher/events', {
+    signal: ac.signal,
+    headers: { Accept: 'text/event-stream' },
+  })
+  assert.equal(resp.status, 200)
+  assert.ok(String(resp.headers.get('content-type') || '').startsWith('text/event-stream'))
+  const reader = resp.body.getReader()
+  const decoder = new TextDecoder()
+  let buf = ''
+  async function readUntil(needle, timeoutMs = 4000) {
+    const deadline = Date.now() + timeoutMs
+    while (!buf.includes(needle)) {
+      if (Date.now() > deadline) throw new Error('SSE 读取超时，等待：' + needle + '，已收到：' + JSON.stringify(buf))
+      const { value, done } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+    }
+    return buf
+  }
+  await readUntil(': connected')
+  assert.ok(buf.includes(': connected'))
+  app.broadcast('subs', [{ key: 'demo' }])
+  await readUntil('data: ')
+  assert.ok(buf.includes('"channel":"subs"'))
+  assert.ok(buf.includes('"key":"demo"'))
+  ok('HTTP GET /events：SSE 连接即发 : connected，broadcast 推送 data: <JSON>')
+
+  ac.abort()
+  try { await reader.cancel() } catch { /* ignore */ }
+  ac = null
+
+  // teardown
+  for (const t of teardowns.splice(0)) t()
+  assert.ok(registrations.every((d) => d.disposed))
+  ok('teardown：调用 webServer 返回的 dispose 释放路由')
+
+  // 释放后再次 apply 应得到新实例（模块级单例状态一致）
+  const registrations2 = []
+  const teardowns2 = []
+  const ctx2 = {
+    webServer: { register(def) { registrations2.push(def); return () => {} } },
+    effect(fn) { teardowns2.push(fn()) },
+  }
+  plugin.apply(ctx2)
+  const app2 = getApp()
+  assert.notEqual(app2, app)
+  assert.equal(typeof app2.rpc, 'function')
+  assert.equal((await app2.rpc({ channel: 'app:version' })).ok, true)
+  for (const t of teardowns2) t()
+  ok('dispose 后重新 apply：单例重建且频道可用')
+
+  console.log(`\n全部通过（${passedGroups} 组断言）`)
+} catch (err) {
+  console.error('\n✗ 自测失败：', err && err.stack ? err.stack : err)
+  try { console.error('已收到的 SSE 缓冲：', 'n/a') } catch { /* ignore */ }
+  process.exitCode = 1
+} finally {
+  try { if (ac) ac.abort() } catch { /* ignore */ }
+  if (server) {
+    await new Promise((resolve) => {
+      try {
+        server.close(() => resolve())
+        if (typeof server.closeAllConnections === 'function') server.closeAllConnections()
+      } catch { resolve() }
+      const t = setTimeout(resolve, 800)
+      if (t.unref) t.unref()
+    })
+  }
+  try { releaseApp() } catch { /* ignore */ }
+  try { fs.rmSync(HOME, { recursive: true, force: true }) } catch { /* ignore */ }
+}

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Dream Catcher",
-    "description": "Adds a Dream Catcher entry to the left sidebar that opens a placeholder panel showing only the title.",
+    "description": "Adds a Dream Catcher panel to the DSH sidebar: download videos (Bilibili, Hanime and yt-dlp sites), browse UP uploads, manage subscriptions, a shared download queue, and a tagged local media library.",
     "detail": "docs/DETAIL.md"
   }
 }

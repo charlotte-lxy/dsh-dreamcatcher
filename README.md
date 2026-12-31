@@ -1,14 +1,21 @@
 # 捕梦网 · DSH DreamCatcher
 
-为 DeepSeek Harness（DSH）左侧边栏添加一个名为“捕梦网”的条目；点击后打开同名分页，分页中央只显示“捕梦网”字样。当前为占位版本，不做其他功能。后续功能的开发计划与可行性验证记录见 [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md)（规划中，功能尚未实现）。
+为 DeepSeek Harness（DSH）侧边栏添加“捕梦网”条目，在原位打开一个视频下载与订阅管理面板：解析并下载 B 站 / Hanime1.me / yt-dlp 支持的站点视频，获取 UP 主投稿，管理订阅、共享下载队列，并整理带标签的本地媒体库。
 
-> 界面预览待真机验证后补充。
+功能来源是原 Windows 桌面软件 Dreamcatcher，本仓库是它在 DSH 里的插件版（核心 MVP）。完整开发计划与可行性验证记录见 [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md)。
+
+> 界面预览待真机截图后补充。
 
 ## 功能
 
-- **左侧边栏条目**：文字为“捕梦网”，配自绘线描捕梦网图标，跟随宿主主题、折叠态与选中态。
-- **占位面板**：点击条目切换到 `dsh-dreamcatcher` 分页，只渲染标题“捕梦网”。
-- **无额外行为**：无网络请求、无数据读写、无第三方运行时依赖、无需构建步骤。
+- **单资源获取**：粘贴链接后解析预览（封面、标题、UP 主、时长、画质），可选画质或仅音频，加入下载队列；支持 B 站、Hanime1.me 与 yt-dlp 支持的站点（如 YouTube，不支持登录类站点）。
+- **UP 主投稿**：B 站空间链接 / UID / b23 短链 → 拉取全部投稿（含充电专属标记），按充电状态、上传月份、时长筛选，全选当前可见项批量下载。
+- **订阅**：B 站 UP、Hanime 合集 / 上传者 / 搜索词共四类；添加前可预览并比较本地（已下载 / 待下载），重复添加会更新范围与忽略清单而不新增；手动检查更新、可选后台自动检测（首次仅建立基线）；订阅设置支持更新范围（全部 / 仅普通 / 仅充电）、仅拉最新、自动下载与忽略清单；取消订阅会删除订阅及设置但保留已下载文件。
+- **下载队列**：全部入口共用一个队列，最大并行 1–10（默认 2），限速 KB/s（0 不限）；实时进度、速度、剩余时间；可取消、清除历史（下载与上传两个页签）。
+- **资源管理**：扫描下载目录的媒体文件，支持全部 / 视频 / 音频筛选，展示标签；复制路径、打开位置（桌面端支持时）、移到回收站；一键打标（按文件名识别 BV 号、YouTube 11 位 ID、Hanime 数字 ID 拉取标签）。
+- **设置**：下载目录、订阅自动检测开关与间隔（5–1440 分钟，默认 60）、B 站扫码登录 / Cookie 导入 / 退出、网络（系统 / 直连 / 自定义代理、并发、限速、测试连接）、更新（检查插件版本、更新下载引擎）。
+
+**暂未包含**：绿联云账号、上传与云同步（设置页与订阅设置里保留入口并禁用）；B 站充电专属视频的完整下载（可能只下载到试看片段并给出时长告警）；YouTube 登录；定时追更的除订阅自动检测之外的能力。
 
 ## 安装
 
@@ -22,7 +29,7 @@
 https://github.com/charlotte-lxy/dsh-dreamcatcher
 ```
 
-安装并启用后，侧边栏会出现“捕梦网”条目。其他设备上的 DSH 同样可用这条 GitHub 链接直接安装。
+安装并启用后，侧边栏会出现“捕梦网”条目。其他设备上的 DSH 同样用这条 GitHub 链接直接安装，不依赖 npm 发布。
 
 ### 通过 DSH CLI 安装
 
@@ -30,15 +37,23 @@ https://github.com/charlotte-lxy/dsh-dreamcatcher
 dsh plugin --profile desktop add https://github.com/charlotte-lxy/dsh-dreamcatcher
 ```
 
-把 `desktop` 换成你的 profile 名（如 `web`、`tui`）。安装完成后刷新或重开对应的 DSH 窗口即可看到条目。
+把 `desktop` 换成你的 profile 名（如 `web`、`tui`）。
 
-> 说明：直接通过 GitHub 链接安装即可，不依赖 npm 发布。若日后发布到 npm，`package.json` 的 `repository` 字段已指回本仓库。
+## 首次使用
+
+1. 打开「捕梦网」面板，进入 **设置 → 更新**，如本机没有 yt-dlp 与 ffmpeg，点击更新下载引擎（引擎是外部可执行文件，按需下载到插件数据目录，不随插件包分发，目前仅支持 Windows）。
+2. 在 **设置 → 订阅下载** 选择下载目录并保存（不设置时使用插件默认目录）。
+3. B 站登录为可选项：**设置 → 账号管理** 可扫码登录或粘贴 Cookie 导入；未登录也可以解析普通视频。
 
 ## 兼容性
 
-- 面向 DSH 0.3 系列客户端；开发环境为 DSH 0.3.0-rc.3。已在本机 DSH 中用 GitHub 链接完成安装与启用（profile 依赖记录为 `github:charlotte-lxy/dsh-dreamcatcher`），宿主侧加载无报错、无浏览器自检通过；渲染器中的实际界面呈现与点击切换尚未经过截图验证，请在安装后刷新窗口查看。
-- 使用宿主提供的根作用域 `main`（keyed）与 `sidebar.panellist`（list）插槽；客户端模块声明 `dsh.client.inject` 注入 `@deepseek-ai/dsh-client-ui-layout` 与 `@deepseek-ai/dsh-client-ui-sidebar`。
-- 不依赖任何第三方运行时包，也没有构建步骤。
+面向 DSH 0.3 系列客户端（开发环境为 DSH 0.3.0-rc.3），主要面向 Windows 桌面端；使用宿主提供的根作用域 `main`（keyed）与 `sidebar.panellist`（list）插槽，客户端模块通过 `dsh.client.inject` 声明对 `@deepseek-ai/dsh-client-ui-layout` 与 `@deepseek-ai/dsh-client-ui-sidebar` 的依赖。宿主侧以 `webServer` 服务注册 `/api/dsh-dreamcatcher` 的 HTTP/SSE 接口，基于 Node 内置能力（`fetch`、`child_process`），安装后无需在用户机器上执行构建。
+
+## 数据与隐私
+
+- 设置、订阅、忽略清单、下载/上传历史、标签索引与 B 站登录态保存在 `%USERPROFILE%\.dsh\dreamcatcher\`（可用环境变量 `DSH_DREAMCATCHER_HOME` 覆盖），不写入插件安装目录；默认下载目录是其中的 `downloads\`。
+- Cookie 与登录态只保存在本机，不会上传到第三方。
+- 插件运行时只有两个外部依赖：`yt-dlp` 与 `ffmpeg`，位于数据目录的 `bin\`（由设置页的引擎更新下载；也可用环境变量 `DSH_DREAMCATCHER_YTDLP`、`DSH_DREAMCATCHER_FFMPEG` 指定本机已有文件）。
 
 ## 项目结构
 
@@ -46,14 +61,33 @@ dsh plugin --profile desktop add https://github.com/charlotte-lxy/dsh-dreamcatch
 | --- | --- |
 | `package.json` | 包清单、`dsh.bundle` 补丁与 `dsh.client` 声明 |
 | `cordis.patch.yml` | 插入 `dsh-dreamcatcher` 条目的 bundle 补丁 |
-| `index.js` | 宿主侧空 `apply()` 入口 |
-| `client.js` | 侧边栏条目与面板注册（`window.__ModuleLoader__.load`） |
+| `index.js` | 宿主侧入口（导出 `apply`） |
+| `src/host/` | 宿主侧实现：B 站 / Hanime 解析、下载引擎封装、队列、订阅、标签、媒体扫描、设置与 HTTP/SSE 路由 |
+| `src/client/` | 客户端 React 源码：四个页面（资源获取 / 订阅 / 资源管理 / 设置）、弹窗、API 与样式 |
+| `client.js` | 客户端构建产物（`window.__ModuleLoader__.load`） |
 | `locale/zh.json`、`locale/en.json` | 中文 / 英文插件元数据 |
 | `icon.svg`、`assets/icon-180.png` | 插件图标（矢量版 / 供市场卡片使用的 180px 位图） |
 | `docs/DETAIL.md` | 插件详情文档 |
+| `docs/DEVELOPMENT_PLAN.md` | 开发计划、可行性验证与风险记录 |
 | `market/charlotte-lxy__dsh-dreamcatcher.yml` | 可直接提交到 awesome-dsh-plugin 的上架条目 |
-| `scripts/self-test.mjs` | 无浏览器环境下的清单 / 槽位注册自检 |
-| `scripts/build_icon.py` | 用 Pillow 重建位图图标的脚本（依赖 Pillow） |
+| `scripts/self-test.mjs` | 清单 / 槽位注册自检 |
+| `scripts/build-client.mjs` | 客户端打包脚本（esbuild） |
+| `src/host/selftest.mjs` | 宿主侧离线自检 |
+| `AGENT.md` | 仓库约定（每次修改后自动提交） |
+
+## 开发与验证
+
+```bash
+npm install          # 仅安装开发依赖 esbuild（打包）；运行时不依赖 node_modules
+npm run build        # 重新打包 client.js
+node --check client.js
+npm test             # 清单 / 构建产物 / 槽位自检
+npm run test:host    # 宿主侧自检（不联网）
+```
+
+`npm test` 校验清单、导出路径、补丁、语言元数据，以及 `client.js` 在不依赖浏览器时注册的插槽（`main` key `dsh-dreamcatcher` 与 `sidebar.panellist` id `dsh-dreamcatcher`、label `捕梦网`）和面板结构。
+
+开发机验证记录（DSH 0.3.0-rc.3）：0.1.0 占位版已通过本地路径与 `https://github.com/charlotte-lxy/dsh-dreamcatcher` 完成安装与启用（依赖记录为 `github:charlotte-lxy/dsh-dreamcatcher`）。0.2.0 已在隔离数据目录实测：引擎更新（yt-dlp 2026.12.12 + ffmpeg N-131233）、B 站公有视频 `BV1GJ411x7h7` 的解析、360p 下载（9,617,083 字节，命名符合规则并自动打标签）与取消任务通过；扫码登录、订阅/UP 主列表（当前环境 B 站接口返回风控 -352/412）与绿联云同步尚未实测。详细记录见 `docs/DEVELOPMENT_PLAN.md` 第 9 节。
 
 ## 上架 dsh-market 准备
 
@@ -75,16 +109,9 @@ dsh-market 的插件列表来自精选仓库 [awesome-dsh-plugin](https://github
 - 界面预览图与 `screenshots.json` 尚未提供，待真机截图后补充。
 - 仓库已公开并设置 topic `dsh-plugin`。
 
-## 开发与验证
+## 合规提示
 
-```bash
-node --check client.js
-node scripts/self-test.mjs
-```
-
-`scripts/self-test.mjs` 会校验清单、导出路径、补丁、语言元数据，以及 `client.js` 在不依赖浏览器时注册的插槽（`main` key `dsh-dreamcatcher` 与 `sidebar.panellist` id `dsh-dreamcatcher`、label `捕梦网`）和组件渲染出的唯一文本“捕梦网”。
-
-开发机验证记录（DSH 0.3.0-rc.3）：先用本地路径安装，确认宿主启用无报错；随后移除本地安装，改用 `https://github.com/charlotte-lxy/dsh-dreamcatcher` 安装。安装器返回启用成功，profile 的依赖记录为 `github:charlotte-lxy/dsh-dreamcatcher`，宿主日志中该插件启用为 applied 且无新的错误。自动截图验证因窗口捕获限制未能完成，界面外观以实际打开结果为准。
+捕梦网仅用于个人离线观看与学习。请遵守 Bilibili、Hanime1.me、YouTube 等站点的服务条款与版权法律，不用于绕过付费墙或 DRM、不用于传播受版权保护的内容。部分站点（如 YouTube）在特定网络或数据条件下可能触发风控校验，解析失败属站点侧限制。
 
 ## 许可证
 

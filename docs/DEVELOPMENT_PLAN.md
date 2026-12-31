@@ -1,6 +1,6 @@
 # 捕梦网（dsh-dreamcatcher）功能开发计划与可行性验证
 
-> 状态：规划中（v0.1，2027-01-01）。本文档不改变插件当前的占位行为。
+> 状态：实施中（v0.2，2027-01-01）。第 5 节的 M0、M1、M2、部分 M4 已在插件 0.2.0 中落地；实际进展与未完成项见第 9 节，上方的规划与估时保持不变。
 > 需求来源：`D:\Dreamcatcher\FEATURES.md`（v0.8.3，560 行，含产品定位、界面、订阅、云同步、任务队列、资源管理、设置、持久化与验收要点）。
 > 约束：仓库 `charlotte-lxy/dsh-dreamcatcher` 需继续支持通过 GitHub 链接直接安装；遵循 `AGENT.md` 的自动提交约定；不改动 DSH 本体，不依赖本机的 `dreamcatcher-dsh` 参考插件。
 
@@ -143,6 +143,39 @@ dsh-dreamcatcher/
 | **M5 发布准备** | 版本号与构建产物、`self-test`、README/DETAIL 更新；在干净 profile 用 GitHub 链接重装验证；打 tag/Release；更新 dsh-market 描述与未验证项标注 | 其他设备可经 GitHub 链接安装并加载新功能 | 1 d |
 
 合计约 **14.5 人日**；关键路径 M0 → M1 → M2 → M3 → M4。若先交付核心 MVP，可先做 M0–M2 + M4（约 11 d），云同步与更新提示随后迭代。
+
+## 9. 实施进展（2027-01-01，v0.2.0）
+
+> 本节记录实际落地情况；上方第 1–8 节为初始规划与估算，保持不变。
+
+### 9.1 已完成（0.2.0）
+- **M0 基础骨架（完成）**：`src/host/` 按服务拆分（`app.js` 路由/SSE/设置/自动检测、`store.js` 数据目录、`bilibili.js`/`hanime.js` 源解析与 WBI、`ytdlp.js` 下载/探测/引擎更新、`auth.js` 扫码登录与 cookie、`subscriptions.js`、`tasks.js` 队列、`files.js` 资源管理与回收站、`tags.js` 标签、`proxyFetch.js`、`zip.js`、`selftest.mjs`）；`src/client/` React 源码经 esbuild 构建为 `client.js`（IIFE，只 require('react')）；`index.js` 通过 `webServer` 注入挂载 `/api/dsh-dreamcatcher/rpc` 与 `/api/dsh-dreamcatcher/events`。
+- **M1 下载核心（基本完成）**：B 站扫码登录/退出/手动导入 Cookie；yt-dlp 探测、画质选择、音频下载、进度/取消/时长校验；B 站 UP 主视频列表（WBI 签名、充电筛选、月份/时长筛选）与批量下载；资源管理列表（全部/视频/音频）、标签显示/打标、一键打标、删除到回收站；命名规则按 FEATURES。
+- **M2 订阅体系（基本完成）**：Hanime 播放清单/上传者/搜索 + B 站 UP 空间 4 类预览；添加/重复更新；待下载计算（本地已下载/已上传/忽略排除）；检查更新；单个/批量忽略；订阅设置（名称、更新范围、仅拉最新、自动下载）；自动检测（间隔、基线、提示）。
+- **M4 设置/网络/更新（部分完成）**：下载目录、并发、限速、代理三模式与测试连接、订阅下载设置、更新检查（GitHub release）、引擎更新（yt-dlp/ffmpeg 下载与解压）、账号管理（B 站扫码/导入 Cookie/退出）、更新提示条。
+- **M5 发布准备（进行中）**：版本 0.2.0；`npm test`、`npm run test:host`；README/DETAIL/DEVELOPMENT_PLAN 更新；待完成：本机/干净 profile 重装验证、打 tag/Release、dsh-market YAML 描述更新。
+
+### 9.2 尚未实现（列入后续迭代）
+- **M3 绿联云同步与上传**：未实现（账号管理仅 B 站；暂无云同步设置与上传页签，顶栏无上传状态）。参考源 `D:\Dreamcatcher\main\ugreen.js`、`upload.js` 可移植。
+- 订阅忽略清单的界面（后端已支持 `subs:ignore/unignore`，订阅设置弹窗未提供忽略项管理 UI）。
+- 订阅设置弹窗中的云同步选项与「仅拉最新」仅 B 站的限制在 UI 层未显式禁用。
+- 资源管理「打开位置」「复制路径」按钮：`files:open` 频道当前不存在，点击会给出提示。
+- 界面截图与扫码登录、订阅检测的 DSH 真机验证尚未记录（宿主侧引擎更新、解析、下载与取消已在隔离目录实测，见 9.4）。
+
+### 9.3 自动验证结果
+- `node --check client.js`：通过。
+- `node scripts/self-test.mjs`：通过（`bundle self-test passed: {"version":"0.2.0","slots":["main","sidebar.panellist"],"label":"捕梦网","panelKey":"dsh-dreamcatcher","panelClass":"dc-root"}`）。
+- `node src/host/selftest.mjs`：28 组断言全部通过。
+- 契约冒烟（隔离数据目录 `.probe/home`，直接调用 `App.handle`）：`app:version`、`settings:get`、`files:list`、`tasks:list`、`folders:list`、`auth:status` 返回符合约定；无引擎时 `video:probe` 给出「下载引擎未就绪」提示；`subs:preview` 拒绝非订阅链接并给出正确提示。
+- 引擎下载地址（2027-01-01 实测，HEAD 200）：yt-dlp.exe 23,676,803 字节；FFmpeg zip 208,154,745 字节。
+
+### 9.4 真实验证记录（2027-01-01，隔离数据目录 `.probe/home`，经本机 HTTP 代理）
+- **引擎更新**：`engine:update { engine: 'all' }` 成功（约 25.7 秒），下载 `yt-dlp.exe` 23,676,803 字节（`--version` → `2026.12.12`）与 ffmpeg zip 208,154,745 字节，并解压提取 `ffmpeg.exe` 174,881,792 字节（`-version` → `N-131233-gbb18a56c46-20261231`）。
+- **代理修复**：`src/host/proxyFetch.js` 新增 `sameProxy` / `envProxyHandles`：当 `NODE_USE_ENV_PROXY=1` 且环境变量代理与解析到的代理一致时改用 Node 内置 `fetch`。此前自实现 CONNECT 读取 `release-assets.githubusercontent.com` 响应体时挂起，导致 `engine:update` 报 `read ECONNRESET`；修复后同一代理路径 25.7 秒完成。
+- **解析**：`video:probe` 对 `https://www.bilibili.com/video/BV1GJ411x7h7` 返回标题「【官方 MV】Never Gonna Give You Up - Rick Astley」、UP 主「索尼音乐中国」、时长 212.393 秒、8 档以上 formats（1080p/720p/480p…，含 avc1/hev1/av01）、7 个标签。
+- **下载**：`video:download { maxHeight: 360 }` → 任务 `done`，文件 9,617,083 字节，约 3 秒完成；文件名符合 `UP名_上传日期_标题[BV号].mp4` 规则（`downloads/索尼音乐中国/索尼音乐中国_2019-12-31_【官方 MV】Never Gonna Give You Up - Rick Astley [BV1GJ411x7h7].mp4`）；完成后自动抓取标签并写入资源库（`files:list` 中 `tagged: true`，6 个标签）。
+- **取消**：启动 1080p 下载约 0.6 秒后 `video:cancel { id }` → `{ ok: true }`，任务状态变为 `canceled`。
+- **未通过**：`subs:preview https://space.bilibili.com/2` 无登录态时返回「B 站风控拦截（-352），请稍后重试或确认登录态」，需登录后复测；扫码登录、Hanime 抓取、绿联云同步、自动订阅定时器与界面截图仍未实测。
 
 ## 6. 测试与验收策略
 

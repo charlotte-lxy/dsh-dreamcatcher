@@ -1,106 +1,2425 @@
-/**
- * Client half of dsh-dreamcatcher.
- *
- * Registers a root-scoped "捕梦网" entry in the left sidebar and the matching
- * keyed "main" panel. The panel is intentionally a placeholder: it only shows
- * the title and performs no work.
- */
+/** dsh-dreamcatcher client — 由 `npm run build` 从 src/client 构建，请勿手改 */
 window.__ModuleLoader__.load({
   id: 'dsh-dreamcatcher',
   factory(require) {
-    const React = require('react');
-    const h = React.createElement;
 
-    // Prefixed with the package name so it never collides with the key an
-    // unrelated "dreamcatcher-dsh" plugin uses for its own main entry.
-    const PANEL_ID = 'dsh-dreamcatcher';
-    const TITLE = '捕梦网';
-
-    function DreamCatcherIcon({ size = 18 }) {
-      return h(
-        'svg',
-        {
-          width: size,
-          height: size,
-          viewBox: '0 0 24 24',
-          fill: 'none',
-          stroke: 'currentColor',
-          strokeWidth: 1.5,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-          'aria-hidden': true,
-          focusable: false,
-          style: { display: 'block', flex: 'none' },
-        },
-        h('circle', { cx: 12, cy: 9.5, r: 6.75 }),
-        h('path', { d: 'M12 2.75 15.8 9.5 12 16.25 8.2 9.5Z' }),
-        h('path', { d: 'M8.2 9.5h7.6' }),
-        h('path', { d: 'M12 16.25v3' }),
-        h('path', {
-          d: 'M12 19.2c-1.7.6-2.4 1.9-2.2 3.4 1.5-.4 2.1-1.9 2.2-3.4Zm0 0c1.7.6 2.4 1.9 2.2 3.4-1.5-.4-2.1-1.9-2.2-3.4Z',
-          fill: 'currentColor',
-          stroke: 'none',
-        }),
-      );
+"use strict";
+var __dshDreamCatcherClient = (() => {
+  var __create = Object.create;
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __getProtoOf = Object.getPrototypeOf;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
+    get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
+  }) : x)(function(x) {
+    if (typeof require !== "undefined") return require.apply(this, arguments);
+    throw Error('Dynamic require of "' + x + '" is not supported');
+  });
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
     }
+    return to;
+  };
+  var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+    // If the importer is in node compatibility mode or this is not an ESM
+    // file that has been converted to a CommonJS file using a Babel-
+    // compatible transform (i.e. "__esModule" has not been set), then set
+    // "default" to the CommonJS "module.exports" for node compatibility.
+    isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+    mod
+  ));
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-    function DreamCatcherPage() {
-      return h(
-        'section',
-        {
-          'aria-label': TITLE,
-          style: {
-            boxSizing: 'border-box',
-            display: 'flex',
-            flex: '1 1 auto',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: '100%',
-            height: '100%',
-            minHeight: '100%',
-            padding: '24px',
-            color: 'var(--dsw-alias-label-primary, inherit)',
-          },
-        },
-        h(
-          'h1',
-          {
-            style: {
-              margin: 0,
-              fontSize: '28px',
-              fontWeight: 600,
-              lineHeight: 1.4,
-              letterSpacing: '0.12em',
-              textAlign: 'center',
-            },
-          },
-          TITLE,
-        ),
-      );
+  // src/client/index.jsx
+  var index_exports = {};
+  __export(index_exports, {
+    PANEL_ID: () => PANEL_ID,
+    TITLE: () => TITLE,
+    apply: () => apply,
+    inject: () => inject
+  });
+  var React9 = __toESM(__require("react"), 1);
+
+  // src/client/App.jsx
+  var React8 = __toESM(__require("react"), 1);
+
+  // src/client/api.js
+  var PREFIX = "/api/dsh-dreamcatcher";
+  async function rpc(channel, args = {}) {
+    const res = await fetch(`${PREFIX}/rpc`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channel, args })
+    });
+    if (!res.ok) throw new Error(`宿主请求失败（HTTP ${res.status}）`);
+    let data;
+    try {
+      data = await res.json();
+    } catch {
+      throw new Error("宿主返回了无法解析的数据");
     }
-
-    return {
-      inject: ['slots'],
-      apply(ctx) {
-        // Register the panel first so selecting the sidebar entry always resolves.
-        ctx.slots.inject('main', () =>
-          ctx.slots.register(
-            { name: 'main', key: PANEL_ID },
-            DreamCatcherPage,
-          ),
-        );
-        ctx.slots.inject('sidebar.panellist', () =>
-          ctx.slots.register(
-            {
-              name: 'sidebar.panellist',
-              id: PANEL_ID,
-              order: 50,
-              label: TITLE,
-            },
-            DreamCatcherIcon,
-          ),
-        );
-      },
+    if (!data || data.ok !== true) {
+      throw new Error(data && data.error && data.error.message || "操作失败");
+    }
+    return data.result;
+  }
+  function subscribeEvents(onEvent) {
+    let es = null;
+    let closed = false;
+    try {
+      es = new EventSource(`${PREFIX}/events`);
+    } catch {
+      return () => {
+      };
+    }
+    es.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg && typeof msg.channel === "string") onEvent(msg.channel, msg.args);
+      } catch {
+      }
     };
+    es.onerror = () => {
+    };
+    return () => {
+      closed = true;
+      if (es) es.close();
+    };
+  }
+  function errText(err) {
+    if (!err) return "未知错误";
+    return err.message || String(err);
+  }
+  function fmtSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return "0 B";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0;
+    let v = n;
+    while (v >= 1024 && i < units.length - 1) {
+      v /= 1024;
+      i++;
+    }
+    return `${i === 0 ? v : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)} ${units[i]}`;
+  }
+  function fmtSpeed(bytesPerSec) {
+    const n = Number(bytesPerSec) || 0;
+    if (n <= 0) return "—";
+    return `${fmtSize(n)}/s`;
+  }
+  function fmtDuration(sec) {
+    const n = Math.max(0, Math.round(Number(sec) || 0));
+    if (!n) return "—";
+    const h10 = Math.floor(n / 3600);
+    const m = Math.floor(n % 3600 / 60);
+    const s = n % 60;
+    const two = (x) => String(x).padStart(2, "0");
+    return h10 > 0 ? `${h10}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+  }
+  function fmtEta(sec) {
+    const n = Number(sec);
+    if (!Number.isFinite(n) || n < 0) return "—";
+    if (n < 60) return `${Math.round(n)} 秒`;
+    if (n < 3600) return `${Math.floor(n / 60)} 分 ${Math.round(n % 60)} 秒`;
+    return `${Math.floor(n / 3600)} 小时 ${Math.floor(n % 3600 / 60)} 分`;
+  }
+  function fmtPercent(p) {
+    const n = Number(p);
+    if (!Number.isFinite(n)) return "";
+    return `${n.toFixed(1)}%`;
+  }
+  function fmtTime(ts) {
+    if (!ts) return "—";
+    const d = new Date(ts);
+    if (isNaN(d.getTime())) return "—";
+    const two = (x) => String(x).padStart(2, "0");
+    return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+  }
+  var STATUS_TEXT = {
+    queued: "排队中",
+    downloading: "下载中",
+    done: "已完成",
+    failed: "失败",
+    canceled: "已取消",
+    interrupted: "被中断"
+  };
+  var FILTER_TEXT = { all: "全部视频", normal: "仅普通视频", charging: "仅充电视频" };
+  var TYPE_TEXT = { up: "B站 UP主", playlist: "Hanime 播放清单", uploader: "Hanime 上传者", search: "Hanime 搜索" };
+  var SITE_TEXT = { bilibili: "哔哩哔哩", hanime: "Hanime1.me", youtube: "YouTube", other: "其他站点" };
+
+  // src/client/ui.jsx
+  var React = __toESM(__require("react"), 1);
+  var h = React.createElement;
+  function Btn({ children, variant = "default", size, ...rest }) {
+    return h("button", { type: "button", className: `dc-btn dc-btn-${variant}${size === "sm" ? " dc-btn-sm" : ""}`, ...rest }, children);
+  }
+  function Field({ label, hint, children, inline }) {
+    return h(
+      "label",
+      { className: `dc-field${inline ? " dc-field-inline" : ""}` },
+      label ? h("span", { className: "dc-field-label" }, label) : null,
+      h("span", { className: "dc-field-ctl" }, children),
+      hint ? h("span", { className: "dc-hint" }, hint) : null
+    );
+  }
+  function Checkbox({ checked, onChange, label, disabled, title }) {
+    return h(
+      "label",
+      { className: `dc-check${disabled ? " dc-disabled" : ""}`, title },
+      h("input", { type: "checkbox", checked: !!checked, disabled: !!disabled, onChange: (e) => onChange && onChange(e.target.checked) }),
+      h("span", null, label)
+    );
+  }
+  function SegTabs({ value, options, onChange, size }) {
+    return h(
+      "div",
+      { className: `dc-seg${size === "sm" ? " dc-seg-sm" : ""}`, role: "tablist" },
+      options.map((o) => h("button", {
+        key: o.value,
+        type: "button",
+        role: "tab",
+        "aria-selected": value === o.value,
+        className: `dc-seg-btn${value === o.value ? " is-active" : ""}`,
+        onClick: () => onChange(o.value)
+      }, o.label, o.count != null ? h("span", { className: "dc-seg-count" }, o.count) : null))
+    );
+  }
+  function Tag({ children, tone, title }) {
+    return h("span", { className: `dc-tag${tone ? ` dc-tag-${tone}` : ""}`, title }, children);
+  }
+  function Spinner({ label }) {
+    return h("span", { className: "dc-spinner-wrap" }, h("span", { className: "dc-spinner", "aria-hidden": true }), label ? h("span", null, label) : null);
+  }
+  function Empty({ children }) {
+    return h("div", { className: "dc-empty" }, children || "暂无内容");
+  }
+  function Notice({ tone, children }) {
+    return h("div", { className: `dc-notice${tone ? ` dc-notice-${tone}` : ""}` }, children);
+  }
+  function Progress({ percent, tone }) {
+    const p = Math.max(0, Math.min(100, Number(percent) || 0));
+    return h(
+      "div",
+      { className: "dc-progress", role: "progressbar", "aria-valuenow": Math.round(p), "aria-valuemin": 0, "aria-valuemax": 100 },
+      h("div", { className: `dc-progress-fill${tone ? ` dc-progress-${tone}` : ""}`, style: { width: `${p}%` } })
+    );
+  }
+  function Modal({ title, onClose, children, footer, width = 620 }) {
+    React.useEffect(() => {
+      const onKey = (e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onClose && onClose();
+        }
+      };
+      document.addEventListener("keydown", onKey, true);
+      return () => document.removeEventListener("keydown", onKey, true);
+    }, [onClose]);
+    return h(
+      "div",
+      { className: "dc-modal-mask", onMouseDown: (e) => {
+        if (e.target === e.currentTarget && onClose) onClose();
+      } },
+      h(
+        "div",
+        { className: "dc-modal", style: { maxWidth: width }, role: "dialog", "aria-modal": true, "aria-label": title },
+        h(
+          "div",
+          { className: "dc-modal-head" },
+          h("div", { className: "dc-modal-title" }, title),
+          h("button", { type: "button", className: "dc-x", "aria-label": "关闭", onClick: onClose }, "✕")
+        ),
+        h("div", { className: "dc-modal-body" }, children),
+        footer ? h("div", { className: "dc-modal-foot" }, footer) : null
+      )
+    );
+  }
+  function Thumb({ src, w = 96, hgt = 54, radius = 4 }) {
+    const [bad, setBad] = React.useState(false);
+    React.useEffect(() => {
+      setBad(false);
+    }, [src]);
+    const style = { width: w, height: hgt };
+    if (!src || bad) {
+      return h("div", { className: "dc-thumb dc-thumb-empty", style }, h("span", null, "无封面"));
+    }
+    return h("img", { className: "dc-thumb", style: { ...style, borderRadius: radius }, src, alt: "", loading: "lazy", referrerPolicy: "no-referrer", onError: () => setBad(true) });
+  }
+
+  // src/client/icon.jsx
+  var React2 = __toESM(__require("react"), 1);
+  var h2 = React2.createElement;
+  function DreamCatcherIcon({ size = 18 }) {
+    return h2(
+      "svg",
+      {
+        width: size,
+        height: size,
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth: 1.5,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        "aria-hidden": true,
+        focusable: false,
+        style: { display: "block", flex: "none" }
+      },
+      h2("circle", { cx: 12, cy: 9.5, r: 6.75 }),
+      h2("path", { d: "M12 2.75 15.8 9.5 12 16.25 8.2 9.5Z" }),
+      h2("path", { d: "M8.2 9.5h7.6" }),
+      h2("path", { d: "M12 16.25v3" }),
+      h2("path", {
+        d: "M12 19.2c-1.7.6-2.4 1.9-2.2 3.4 1.5-.4 2.1-1.9 2.2-3.4Zm0 0c1.7.6 2.4 1.9 2.2 3.4-1.5-.4-2.1-1.9-2.2-3.4Z",
+        fill: "currentColor",
+        stroke: "none"
+      })
+    );
+  }
+
+  // src/client/pages/FetchPage.jsx
+  var React3 = __toESM(__require("react"), 1);
+  var h3 = React3.createElement;
+  function useNotifyErr(notify) {
+    return React3.useCallback((e) => notify(errText(e), "error"), [notify]);
+  }
+  function FetchPage({ tasks, notify, auth }) {
+    const [mode, setMode] = React3.useState("single");
+    return h3(
+      "div",
+      { className: "dc-page" },
+      h3(SegTabs, {
+        value: mode,
+        onChange: setMode,
+        options: [{ value: "single", label: "单资源" }, { value: "up", label: "UP 主资源（B 站）" }]
+      }),
+      mode === "single" ? h3(SingleResource, { tasks, notify, auth }) : h3(UpResources, { tasks, notify })
+    );
+  }
+  function SingleResource({ tasks, notify, auth }) {
+    const fail = useNotifyErr(notify);
+    const [url, setUrl] = React3.useState("");
+    const [probing, setProbing] = React3.useState(false);
+    const [probe, setProbe] = React3.useState(null);
+    const [probeErr, setProbeErr] = React3.useState("");
+    const [audioOnly, setAudioOnly] = React3.useState(false);
+    const [maxHeight, setMaxHeight] = React3.useState("0");
+    const [submitting, setSubmitting] = React3.useState(false);
+    const doProbe = async () => {
+      const u = url.trim();
+      if (!u || probing) return;
+      setProbing(true);
+      setProbeErr("");
+      setProbe(null);
+      try {
+        const info = await rpc("video:probe", { url: u });
+        setProbe(info || null);
+        setMaxHeight("0");
+        setAudioOnly(false);
+      } catch (e) {
+        setProbeErr(errText(e));
+      } finally {
+        setProbing(false);
+      }
+    };
+    const doDownload = async () => {
+      if (!probe || submitting) return;
+      setSubmitting(true);
+      try {
+        const res = await rpc("video:download", {
+          url: probe.webpage_url || url.trim(),
+          site: probe.site,
+          id: probe.id,
+          title: probe.title,
+          uploader: probe.uploader,
+          duration: probe.duration,
+          thumbnail: probe.thumbnail,
+          audioOnly,
+          maxHeight: audioOnly ? 0 : Number(maxHeight) || 0
+        });
+        notify(`已加入下载队列：${probe.title || probe.id || ""}`);
+        if (!res || !res.taskId) notify("任务已提交，请在上方「任务列表」查看进度");
+      } catch (e) {
+        fail(e);
+      } finally {
+        setSubmitting(false);
+      }
+    };
+    const heights = React3.useMemo(() => {
+      const list = probe && probe.formats || [];
+      return [...new Set(list.map((f) => Number(f.height) || 0).filter((x) => x > 0))].sort((a, b) => b - a);
+    }, [probe]);
+    const recent = tasks.slice(0, 4);
+    return h3(
+      React3.Fragment,
+      null,
+      h3(
+        "div",
+        { className: "dc-card" },
+        h3(
+          "div",
+          { className: "dc-row-nowrap" },
+          h3("input", {
+            className: "dc-input dc-grow",
+            placeholder: "粘贴视频链接：bilibili.com/video/BV… / hanime1.me/watch?v=… / YouTube 链接",
+            value: url,
+            onChange: (e) => setUrl(e.target.value),
+            onKeyDown: (e) => {
+              if (e.key === "Enter") doProbe();
+            },
+            "aria-label": "视频链接",
+            spellCheck: false
+          }),
+          h3(Btn, { variant: "primary", onClick: doProbe, disabled: probing || !url.trim() }, probing ? h3(Spinner, null) : "解析")
+        ),
+        probeErr ? h3("div", { style: { marginTop: 8 } }, h3(Notice, { tone: "error" }, probeErr)) : null,
+        !auth || !auth.loggedIn ? h3("div", { className: "dc-hint", style: { marginTop: 8 } }, "提示：尚未登录 B 站，普通视频可下载；充电专属内容需先到「设置 → 账号」扫码登录。") : null
+      ),
+      probe ? h3(
+        "div",
+        { className: "dc-card dc-pop" },
+        h3(
+          "div",
+          { className: "dc-row", style: { marginBottom: 8 } },
+          h3(Tag, { tone: "brand" }, SITE_TEXT[probe.site] || probe.site || "视频"),
+          probe.upowerExclusive ? h3(Tag, { tone: "warn" }, "充电专属") : null,
+          h3("span", { className: "dc-hint" }, probe.id || "")
+        ),
+        h3(
+          "div",
+          { className: "dc-row", style: { alignItems: "flex-start", gap: 12 } },
+          h3(Thumb, { src: probe.thumbnail, w: 176, hgt: 100 }),
+          h3(
+            "div",
+            { className: "dc-grow dc-col", style: { gap: 4 } },
+            h3("div", { className: "dc-h3", style: { wordBreak: "break-word" } }, probe.title || "（无标题）"),
+            h3(
+              "div",
+              { className: "dc-item-sub" },
+              h3("span", null, probe.uploader || "未知作者"),
+              h3("span", null, fmtDuration(probe.duration)),
+              probe.tags && probe.tags.length ? h3("span", null, probe.tags.slice(0, 6).map((t) => `#${t}`).join(" ")) : null
+            ),
+            probe.warnings && probe.warnings.length ? probe.warnings.map((w, i) => h3(Notice, { key: i, tone: "warn" }, w)) : null
+          )
+        ),
+        h3("div", { className: "dc-divider" }),
+        h3(
+          "div",
+          { className: "dc-row", style: { alignItems: "flex-end" } },
+          h3(
+            "label",
+            { className: "dc-field", style: { width: 200 } },
+            h3("span", { className: "dc-field-label" }, "画质"),
+            h3(
+              "select",
+              {
+                className: "dc-input dc-select",
+                value: maxHeight,
+                disabled: audioOnly,
+                onChange: (e) => setMaxHeight(e.target.value)
+              },
+              h3("option", { value: "0" }, "最高画质（默认）"),
+              heights.map((hh) => h3("option", { key: hh, value: String(hh) }, `不超过 ${hh}p`))
+            )
+          ),
+          h3(
+            "div",
+            { style: { paddingBottom: 6 } },
+            h3(Checkbox, { checked: audioOnly, onChange: setAudioOnly, label: "仅下载音频" })
+          ),
+          h3("span", { className: "dc-grow" }),
+          h3(Btn, { variant: "primary", onClick: doDownload, disabled: submitting }, submitting ? h3(Spinner, null) : audioOnly ? "下载音频" : "下载")
+        ),
+        h3(
+          "div",
+          { className: "dc-hint", style: { marginTop: 6 } },
+          probe.site === "bilibili" ? "命名：上传者_上传日期_标题[BV 号]（B 站充电视频若只能取到试看片段，完成后会提示）。" : probe.site === "hanime" ? `命名：上传者_上传日期_标题 [${probe.id || "id"}]` : "将使用 yt-dlp 的默认命名模板（上传者_上传日期_标题 [id]）。"
+        )
+      ) : null,
+      recent.length ? h3(
+        "div",
+        { className: "dc-card" },
+        h3("div", { className: "dc-card-head" }, h3("span", { className: "dc-h2" }, "最近任务"), h3("span", { className: "dc-hint" }, "点击右上角「任务列表」查看全部")),
+        recent.map((t) => h3(
+          "div",
+          { key: t.id, className: "dc-row", style: { padding: "4px 0" } },
+          h3(Tag, { tone: t.status === "failed" ? "danger" : t.status === "done" ? "ok" : t.status === "downloading" ? "brand" : "" }, STATUS_TEXT[t.status] || t.status),
+          h3("span", { className: "dc-grow dc-small", style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, t.title || t.url || "下载任务"),
+          t.status === "downloading" || t.status === "queued" ? h3("span", { className: "dc-hint" }, `${fmtPercent(t.percent)}${t.speed ? ` · ${fmtSpeed(t.speed)}` : ""}`) : t.error ? h3("span", { className: "dc-hint", title: t.error }, t.error.slice(0, 40)) : h3("span", { className: "dc-hint" }, fmtTime(t.updated || t.created))
+        ))
+      ) : null
+    );
+  }
+  function ym(ts) {
+    const d = new Date(ts);
+    if (isNaN(d.getTime())) return "";
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  }
+  function UpResources({ notify }) {
+    const fail = useNotifyErr(notify);
+    const [upUrl, setUpUrl] = React3.useState("");
+    const [upLoading, setUpLoading] = React3.useState(false);
+    const [upData, setUpData] = React3.useState(null);
+    const [upErr, setUpErr] = React3.useState("");
+    const [sel, setSel] = React3.useState(() => /* @__PURE__ */ new Set());
+    const [fCharge, setFCharge] = React3.useState("all");
+    const [mFrom, setMFrom] = React3.useState("");
+    const [mTo, setMTo] = React3.useState("");
+    const [durMin, setDurMin] = React3.useState("");
+    const [durMax, setDurMax] = React3.useState("");
+    const [batchBusy, setBatchBusy] = React3.useState(false);
+    const doList = async () => {
+      const u = upUrl.trim();
+      if (!u || upLoading) return;
+      setUpLoading(true);
+      setUpErr("");
+      setUpData(null);
+      setSel(/* @__PURE__ */ new Set());
+      try {
+        const data = await rpc("up:list", { url: u });
+        const videos = (data && data.videos || []).slice().sort((a, b) => (Number(b.created) || 0) - (Number(a.created) || 0));
+        setUpData({ ...data, videos });
+        setFCharge("all");
+        setMFrom("");
+        setMTo("");
+        setDurMin("");
+        setDurMax("");
+      } catch (e) {
+        setUpErr(errText(e));
+      } finally {
+        setUpLoading(false);
+      }
+    };
+    const err = React3.useMemo(() => {
+      const mn = durMin.trim() === "" ? null : Number(durMin);
+      const mx = durMax.trim() === "" ? null : Number(durMax);
+      if (mn !== null && (!Number.isFinite(mn) || mn < 0)) return "最短时长需为不小于 0 的数字";
+      if (mx !== null && (!Number.isFinite(mx) || mx < 0)) return "最长时长需为不小于 0 的数字";
+      if (mn !== null && mx !== null && mn > mx) return "最短时长不能大于最长时长";
+      return "";
+    }, [durMin, durMax]);
+    const visible = React3.useMemo(() => {
+      if (!upData) return [];
+      const mn = durMin.trim() === "" ? null : Number(durMin);
+      const mx = durMax.trim() === "" ? null : Number(durMax);
+      return upData.videos.filter((v) => {
+        if (fCharge === "charging" && !v.charging) return false;
+        if (fCharge === "normal" && v.charging) return false;
+        if (mFrom && ym(v.created) && ym(v.created) < mFrom) return false;
+        if (mTo && ym(v.created) && ym(v.created) > mTo) return false;
+        if ((mn !== null || mx !== null) && !err) {
+          const m = (Number(v.duration) || 0) / 60;
+          if (mn !== null && m < mn) return false;
+          if (mx !== null && m > mx) return false;
+        }
+        return true;
+      });
+    }, [upData, fCharge, mFrom, mTo, durMin, durMax, err]);
+    const toggle = (id) => {
+      setSel((prev) => {
+        const n = new Set(prev);
+        n.has(id) ? n.delete(id) : n.add(id);
+        return n;
+      });
+    };
+    const selectVisible = () => setSel((prev) => {
+      const n = new Set(prev);
+      visible.forEach((v) => n.add(v.id));
+      return n;
+    });
+    const unselectVisible = () => setSel((prev) => {
+      const n = new Set(prev);
+      visible.forEach((v) => n.delete(v.id));
+      return n;
+    });
+    const batchDownload = async () => {
+      if (!upData || batchBusy) return;
+      const chosen = upData.videos.filter((v) => sel.has(v.id));
+      if (!chosen.length) return notify("请先勾选要下载的视频");
+      setBatchBusy(true);
+      let ok = 0;
+      let bad = 0;
+      for (const v of chosen) {
+        try {
+          await rpc("video:download", {
+            url: v.url,
+            site: "bilibili",
+            id: v.id,
+            title: v.title,
+            uploader: upData.author || upData.name || "",
+            duration: v.duration,
+            thumbnail: v.thumb
+          });
+          ok++;
+        } catch (e) {
+          bad++;
+        }
+      }
+      setBatchBusy(false);
+      if (bad) notify(`已加入下载队列 ${ok} 个，失败 ${bad} 个`, "error");
+      else notify(`已加入下载队列 ${ok} 个视频`);
+    };
+    return h3(
+      React3.Fragment,
+      null,
+      h3(
+        "div",
+        { className: "dc-card" },
+        h3(
+          "div",
+          { className: "dc-row-nowrap" },
+          h3("input", {
+            className: "dc-input dc-grow",
+            placeholder: "粘贴 B 站 UP 主空间链接：https://space.bilibili.com/<mid>（也支持 b23.tv 短链）",
+            value: upUrl,
+            onChange: (e) => setUpUrl(e.target.value),
+            onKeyDown: (e) => {
+              if (e.key === "Enter") doList();
+            },
+            "aria-label": "UP 主空间链接",
+            spellCheck: false
+          }),
+          h3(Btn, { variant: "primary", onClick: doList, disabled: upLoading || !upUrl.trim() }, upLoading ? h3(Spinner, null) : "获取视频列表")
+        ),
+        upErr ? h3("div", { style: { marginTop: 8 } }, h3(Notice, { tone: "error" }, upErr)) : null,
+        upLoading ? h3("div", { className: "dc-hint", style: { marginTop: 8 } }, "正在获取 UP 主的全部视频（含充电视频），数量多时需要稍等…") : null
+      ),
+      upData ? h3(
+        "div",
+        { className: "dc-card" },
+        h3(
+          "div",
+          { className: "dc-row" },
+          upData.face ? h3("img", { src: upData.face, alt: "", style: { width: 34, height: 34, borderRadius: "50%", objectFit: "cover" }, referrerPolicy: "no-referrer" }) : null,
+          h3("span", { className: "dc-h2" }, upData.author || upData.name || `UP ${upData.mid || ""}`),
+          h3(Tag, { tone: "brand" }, "B 站 UP 主"),
+          h3("span", { className: "dc-hint" }, `共 ${upData.total || upData.videos.length} 个视频 · 当前筛选可见 ${visible.length} 个`)
+        ),
+        h3("div", { className: "dc-divider" }),
+        h3(
+          "div",
+          { className: "dc-filters", role: "group", "aria-label": "筛选视频" },
+          h3(
+            "label",
+            { className: "dc-field" },
+            h3("span", { className: "dc-field-label" }, "充电状态"),
+            h3(
+              "select",
+              { className: "dc-input dc-select", value: fCharge, onChange: (e) => setFCharge(e.target.value) },
+              h3("option", { value: "all" }, "全部"),
+              h3("option", { value: "normal" }, "仅普通视频"),
+              h3("option", { value: "charging" }, "仅充电视频")
+            )
+          ),
+          h3(
+            "label",
+            { className: "dc-field" },
+            h3("span", { className: "dc-field-label" }, "上传月份起"),
+            h3("input", { type: "month", className: "dc-input", value: mFrom, onChange: (e) => setMFrom(e.target.value) })
+          ),
+          h3(
+            "label",
+            { className: "dc-field" },
+            h3("span", { className: "dc-field-label" }, "上传月份止"),
+            h3("input", { type: "month", className: "dc-input", value: mTo, onChange: (e) => setMTo(e.target.value) })
+          ),
+          h3(
+            "label",
+            { className: "dc-field" },
+            h3("span", { className: "dc-field-label" }, "时长 ≥（分钟）"),
+            h3("input", { type: "number", min: 0, className: "dc-input", value: durMin, onChange: (e) => setDurMin(e.target.value), placeholder: "不限" })
+          ),
+          h3(
+            "label",
+            { className: "dc-field" },
+            h3("span", { className: "dc-field-label" }, "时长 ≤（分钟）"),
+            h3("input", { type: "number", min: 0, className: "dc-input", value: durMax, onChange: (e) => setDurMax(e.target.value), placeholder: "不限" })
+          ),
+          h3(Btn, { variant: "ghost", size: "sm", onClick: () => {
+            setFCharge("all");
+            setMFrom("");
+            setMTo("");
+            setDurMin("");
+            setDurMax("");
+          } }, "重置筛选")
+        ),
+        err ? h3("div", { style: { marginTop: 6 } }, h3(Notice, { tone: "error" }, err)) : null,
+        h3(
+          "div",
+          { className: "dc-row", style: { marginTop: 10 } },
+          h3(Btn, { size: "sm", onClick: selectVisible, disabled: !visible.length }, "全选当前可见"),
+          h3(Btn, { size: "sm", onClick: unselectVisible, disabled: !visible.length }, "取消当前可见"),
+          h3(Btn, { size: "sm", variant: "ghost", onClick: () => setSel(/* @__PURE__ */ new Set()), disabled: !sel.size }, "清空选择"),
+          h3("span", { className: "dc-hint" }, `已选 ${sel.size} 个`),
+          h3("span", { className: "dc-grow" }),
+          h3(Btn, { variant: "primary", size: "sm", onClick: batchDownload, disabled: batchBusy || !sel.size }, batchBusy ? h3(Spinner, null) : `批量下载（${sel.size}）`)
+        ),
+        h3("div", { className: "dc-divider" }),
+        visible.length === 0 ? h3(Empty, null, "没有符合当前筛选条件的视频") : visible.slice(0, 400).map((v) => h3(
+          "label",
+          { key: v.id, className: "dc-item", style: { cursor: "pointer" } },
+          h3("input", { type: "checkbox", checked: sel.has(v.id), onChange: () => toggle(v.id), style: { accentColor: "var(--dc-brand)", margin: 0 } }),
+          h3(Thumb, { src: v.thumb, w: 80, hgt: 45 }),
+          h3(
+            "span",
+            { className: "dc-grow" },
+            h3("span", { className: "dc-item-title" }, v.title),
+            h3(
+              "span",
+              { className: "dc-item-sub" },
+              h3("span", null, fmtDuration(v.duration)),
+              v.dateText ? h3("span", null, v.dateText) : v.created ? h3("span", null, fmtTime(v.created).slice(0, 10)) : null,
+              v.charging ? h3(Tag, { tone: "warn" }, "充电") : null
+            )
+          )
+        )),
+        visible.length > 400 ? h3("div", { className: "dc-hint", style: { marginTop: 6 } }, `当前可见 ${visible.length} 个，仅渲染前 400 个。请用筛选缩小范围后再勾选。`) : null
+      ) : !upLoading && !upErr ? h3(Notice, null, "输入 UP 主空间链接后点击「获取视频列表」。列表包含普通视频与充电专属视频，可用上传月份、时长、充电状态筛选后批量下载。") : null
+    );
+  }
+
+  // src/client/pages/SubsPage.jsx
+  var React4 = __toESM(__require("react"), 1);
+  var h4 = React4.createElement;
+  function pickComparison(res) {
+    if (!res) return null;
+    if (Array.isArray(res.videos)) return res;
+    if (res.comparison && Array.isArray(res.comparison.videos)) return res.comparison;
+    return null;
+  }
+  function isPending(v) {
+    if (v.pending === true) return true;
+    if (v.pending === false) return false;
+    return !v.downloaded && !v.ignored;
+  }
+  function videoDate(v) {
+    return v.dateText || (v.created ? fmtTime(v.created) : "");
+  }
+  function PreviewBox({ preview, more, onMore, adding, onAdd, onCancel, notify }) {
+    const videos = Array.isArray(preview.videos) ? preview.videos : [];
+    const total = preview.total != null ? preview.total : videos.length;
+    const downloaded = preview.downloaded != null ? preview.downloaded : 0;
+    const missing = preview.missing != null ? preview.missing : Math.max(0, total - downloaded);
+    return h4(
+      "div",
+      { className: "dc-card dc-pop", style: { marginTop: 12 } },
+      h4(
+        "div",
+        { className: "dc-row", style: { alignItems: "flex-start", gap: 12 } },
+        h4(Thumb, { src: preview.face, w: 84, hgt: 84, radius: 8 }),
+        h4(
+          "div",
+          { className: "dc-col dc-grow", style: { gap: 4 } },
+          h4(
+            "div",
+            { className: "dc-row", style: { gap: 6 } },
+            h4("span", { className: "dc-h2" }, preview.name || "（无名称）"),
+            preview.type ? h4(Tag, { tone: "brand" }, TYPE_TEXT[preview.type] || preview.type) : null,
+            preview.site ? h4(Tag, null, SITE_TEXT[preview.site] || preview.site) : null
+          ),
+          preview.author ? h4("div", { className: "dc-hint" }, preview.author) : null,
+          h4(
+            "div",
+            { className: "dc-item-sub" },
+            h4("span", null, `共 ${total} 个视频`),
+            h4("span", null, `本地已下载 ${downloaded} 个`),
+            h4("span", null, `待下载 ${missing} 个`)
+          ),
+          preview.exist ? h4(Notice, { tone: "warn" }, "该订阅已存在：添加将更新视频列表，但保留你已有的更新范围、自动下载、忽略清单等设置。") : null
+        )
+      ),
+      videos.length ? h4(
+        "div",
+        { className: "dc-col", style: { gap: 0, marginTop: 10 } },
+        videos.slice(0, more).map((v) => h4(
+          "div",
+          { key: v.id, className: "dc-item" },
+          h4(Thumb, { src: v.thumb, w: 64, hgt: 36 }),
+          h4(
+            "span",
+            { className: "dc-grow" },
+            h4("div", { className: "dc-item-title" }, v.title || v.id),
+            h4(
+              "div",
+              { className: "dc-item-sub" },
+              h4("span", null, fmtDuration(v.duration)),
+              videoDate(v) ? h4("span", null, videoDate(v)) : null,
+              v.charging ? h4(Tag, { tone: "warn" }, "充电专属") : null
+            )
+          )
+        ))
+      ) : null,
+      videos.length > more ? h4(
+        "div",
+        { className: "dc-row", style: { marginTop: 8 } },
+        h4(Btn, { size: "sm", onClick: onMore }, `查看更多（已显示 ${more} / ${videos.length}）`),
+        videos.length >= 200 ? h4("span", { className: "dc-hint" }, "预览最多展示前 200 个视频；添加后可查看完整待下载列表。") : null
+      ) : null,
+      h4(
+        "div",
+        { className: "dc-row", style: { marginTop: 10 } },
+        h4(Btn, { variant: "primary", onClick: onAdd, disabled: adding }, adding ? h4(Spinner, null) : preview.exist ? "更新订阅（保留设置）" : "添加订阅"),
+        h4(Btn, { onClick: onCancel, disabled: adding }, "取消")
+      )
+    );
+  }
+  function SubCard({ sub, expanded, compare, compareLoading, selected, setSelected, busyKey, downloading, notify, reloadSubs, onOpenSettings, onToggleExpand, onCheck, onRefreshCompare, onRemove }) {
+    const isOpen = expanded === sub.key;
+    const busy = busyKey === sub.key;
+    const videos = compare && Array.isArray(compare.videos) ? compare.videos : [];
+    const pendingVideos = videos.filter(isPending);
+    const ignored = Array.isArray(sub.ignored) ? sub.ignored : [];
+    const updatesCount = Array.isArray(sub.updates) ? sub.updates.length : null;
+    const total = sub.totalCount != null ? sub.totalCount : sub.lastCount != null ? sub.lastCount : sub.videos != null && Array.isArray(sub.videos) ? sub.videos.length : "—";
+    const sel = selected || /* @__PURE__ */ new Set();
+    const selectedPending = pendingVideos.filter((v) => sel.has(v.id));
+    const toggleSel = (id) => {
+      const next = new Set(sel);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      setSelected(next);
+    };
+    const selectAll = () => setSelected(new Set(pendingVideos.map((v) => v.id)));
+    const selectNone = () => setSelected(/* @__PURE__ */ new Set());
+    const ignoreMany = async (ids) => {
+      if (!ids.length) return;
+      try {
+        await rpc("subs:ignore", { key: sub.key, ids });
+        notify(ids.length === 1 ? "已忽略该视频" : `已忽略 ${ids.length} 个视频`);
+        await reloadSubs();
+        await onRefreshCompare(sub.key, "compare");
+      } catch (e) {
+        notify(errText(e), "error");
+      }
+    };
+    const unignore = async (id) => {
+      try {
+        await rpc("subs:unignore", { key: sub.key, ids: [id] });
+        notify("已恢复该视频");
+        await reloadSubs();
+        await onRefreshCompare(sub.key, "check");
+      } catch (e) {
+        notify(errText(e), "error");
+      }
+    };
+    const downloadSelected = async () => {
+      if (!selectedPending.length) return;
+      let ok = 0;
+      let firstErr = "";
+      for (const v of selectedPending) {
+        try {
+          await rpc("video:download", {
+            url: v.url || v.webpage_url || "",
+            site: sub.site,
+            id: v.id,
+            title: v.title || v.id,
+            uploader: v.subAuthor || sub.author || sub.name || "",
+            duration: Number(v.duration) || 0,
+            thumbnail: v.thumb || ""
+          });
+          ok++;
+        } catch (e) {
+          if (!firstErr) firstErr = errText(e);
+        }
+      }
+      if (firstErr) notify(`已加入下载队列 ${ok} 个，失败 ${selectedPending.length - ok} 个：${firstErr}`, ok ? "info" : "error");
+      else notify(`已加入下载队列 ${ok} 个视频`);
+      setSelected(/* @__PURE__ */ new Set());
+    };
+    return h4(
+      "div",
+      { className: "dc-card" },
+      h4(
+        "div",
+        { className: "dc-row", style: { alignItems: "flex-start", gap: 12 } },
+        h4(Thumb, { src: sub.face, w: 64, hgt: 64, radius: 8 }),
+        h4(
+          "div",
+          { className: "dc-col dc-grow", style: { gap: 3 } },
+          h4(
+            "div",
+            { className: "dc-row", style: { gap: 6 } },
+            h4("span", { className: "dc-h2" }, sub.name || sub.key),
+            h4(Tag, { tone: "brand" }, TYPE_TEXT[sub.type] || sub.type || "订阅"),
+            h4(Tag, null, SITE_TEXT[sub.site] || sub.site || ""),
+            sub.autoDownload ? h4(Tag, { tone: "ok" }, "自动下载") : null,
+            sub.latestOnly ? h4(Tag, null, "仅拉最新") : null,
+            sub.filter && sub.filter !== "all" ? h4(Tag, null, FILTER_TEXT[sub.filter] || sub.filter) : null
+          ),
+          h4(
+            "div",
+            { className: "dc-item-sub" },
+            h4("span", null, `视频总数 ${total}`),
+            h4("span", null, `待下载 ${updatesCount != null ? updatesCount : "—"} 个`),
+            h4("span", null, `忽略 ${ignored.length} 个`),
+            h4("span", null, `上次检查 ${sub.lastCheckAt ? fmtTime(sub.lastCheckAt) : "尚未检查"}`)
+          ),
+          sub.author && sub.author !== sub.name ? h4("div", { className: "dc-hint" }, sub.author) : null
+        ),
+        h4(
+          "div",
+          { className: "dc-row", style: { gap: 6, flexShrink: 0 } },
+          h4(
+            Btn,
+            { size: "sm", onClick: () => onCheck(sub), disabled: busy || compareLoading },
+            busy ? h4(Spinner, { label: "检查中" }) : "检查更新"
+          ),
+          h4(Btn, { size: "sm", onClick: () => onOpenSettings(sub.key) }, "订阅设置"),
+          h4(Btn, { size: "sm", variant: "ghost", onClick: () => onToggleExpand(sub) }, isOpen ? "收起" : "展开")
+        )
+      ),
+      isOpen ? h4(
+        "div",
+        { style: { marginTop: 10 } },
+        compareLoading ? h4("div", { className: "dc-empty" }, h4(Spinner, { label: "正在比较订阅与本地文件…" })) : !compare ? h4(
+          "div",
+          { className: "dc-row" },
+          h4(Notice, { tone: "error" }, "尚未获取比较结果"),
+          h4(Btn, { size: "sm", onClick: () => onRefreshCompare(sub.key, "compare") }, "重新比较")
+        ) : h4(
+          React4.Fragment,
+          null,
+          h4(
+            "div",
+            { className: "dc-row", style: { gap: 8 } },
+            h4(Btn, { size: "sm", onClick: selectAll, disabled: !pendingVideos.length || downloading }, "全选待下载"),
+            h4(Btn, { size: "sm", onClick: selectNone, disabled: !selectedPending.length || downloading }, "取消选择"),
+            h4("span", { className: "dc-hint" }, `待下载 ${pendingVideos.length} 个 · 已选 ${selectedPending.length} 个`),
+            h4("span", { className: "dc-grow" }),
+            h4(
+              Btn,
+              { size: "sm", onClick: () => ignoreMany(selectedPending.map((v) => v.id)), disabled: !selectedPending.length || downloading },
+              `批量忽略（${selectedPending.length}）`
+            ),
+            h4(
+              Btn,
+              { size: "sm", variant: "primary", onClick: downloadSelected, disabled: !selectedPending.length || downloading },
+              downloading ? h4(Spinner, { label: "加入中" }) : `批量下载（${selectedPending.length}）`
+            )
+          ),
+          pendingVideos.length ? h4(
+            "div",
+            { className: "dc-col", style: { gap: 0, marginTop: 8 } },
+            pendingVideos.slice(0, 300).map((v) => h4(
+              "div",
+              { key: v.id, className: "dc-item" },
+              h4("input", { type: "checkbox", checked: sel.has(v.id), onChange: () => toggleSel(v.id), disabled: downloading, "aria-label": `选择 ${v.title || v.id}` }),
+              h4(Thumb, { src: v.thumb, w: 64, hgt: 36 }),
+              h4(
+                "span",
+                { className: "dc-grow" },
+                h4("div", { className: "dc-item-title" }, v.title || v.id),
+                h4(
+                  "div",
+                  { className: "dc-item-sub" },
+                  h4("span", null, fmtDuration(v.duration)),
+                  videoDate(v) ? h4("span", null, videoDate(v)) : null,
+                  v.charging ? h4(Tag, { tone: "warn" }, "充电专属") : null
+                )
+              ),
+              h4(Btn, { size: "sm", variant: "ghost", onClick: () => ignoreMany([v.id]), disabled: downloading }, "忽略")
+            )),
+            pendingVideos.length > 300 ? h4("div", { className: "dc-hint", style: { marginTop: 6 } }, "待下载视频较多，仅列出前 300 个；可使用“全选待下载”后批量下载。") : null
+          ) : h4(Empty, null, "没有待下载的视频。可点击“检查更新”重新获取。"),
+          compare.videos && compare.videos.length > pendingVideos.length ? h4(
+            "div",
+            { className: "dc-hint", style: { marginTop: 6 } },
+            `比较结果：共 ${compare.videos.length} 个视频，其中待下载 ${pendingVideos.length} 个；已下载或已忽略的不在此列。`
+          ) : null,
+          ignored.length ? h4(
+            "div",
+            { style: { marginTop: 8 } },
+            h4("div", { className: "dc-h3" }, `忽略清单（${ignored.length}）`),
+            ignored.map((it) => h4(
+              "div",
+              { key: it.id, className: "dc-item" },
+              h4(
+                "span",
+                { className: "dc-grow" },
+                h4("div", { className: "dc-item-title" }, it.title || it.id),
+                h4(
+                  "div",
+                  { className: "dc-item-sub" },
+                  h4("span", null, fmtDuration(it.duration)),
+                  it.ignoredAt ? h4("span", null, `忽略于 ${fmtTime(it.ignoredAt)}`) : null
+                )
+              ),
+              h4(Btn, { size: "sm", variant: "ghost", onClick: () => unignore(it.id) }, "恢复")
+            ))
+          ) : null
+        )
+      ) : null,
+      !isOpen ? h4(
+        "div",
+        { className: "dc-row", style: { marginTop: 8 } },
+        h4(Btn, { size: "sm", variant: "ghost", onClick: () => onRemove(sub) }, "取消订阅")
+      ) : null
+    );
+  }
+  function SubsPage({ subs, settings, notify, auth, reloadSubs, doneTick, tasks, onOpenSettings }) {
+    const [url, setUrl] = React4.useState("");
+    const [previewLoading, setPreviewLoading] = React4.useState(false);
+    const [preview, setPreview] = React4.useState(null);
+    const [previewMore, setPreviewMore] = React4.useState(10);
+    const [previewErr, setPreviewErr] = React4.useState("");
+    const [adding, setAdding] = React4.useState(false);
+    const [expanded, setExpanded] = React4.useState(null);
+    const [compare, setCompare] = React4.useState(null);
+    const [compareKey, setCompareKey] = React4.useState(null);
+    const [compareLoading, setCompareLoading] = React4.useState(false);
+    const [selected, setSelected] = React4.useState({});
+    const [busyKey, setBusyKey] = React4.useState(null);
+    const [downloading, setDownloading] = React4.useState(false);
+    const [removing, setRemoving] = React4.useState(null);
+    const sRef = React4.useRef({});
+    sRef.current = { expanded, compare };
+    const refreshCompare = React4.useCallback(async (key, mode) => {
+      setCompareKey(key);
+      setCompareLoading(true);
+      try {
+        const res = await rpc(mode === "check" ? "subs:check" : "subs:compare", { key });
+        const cmp = pickComparison(res) || res && res.comparison || null;
+        setCompare(cmp);
+        setSelected((prev) => {
+          const next = { ...prev };
+          const set = /* @__PURE__ */ new Set();
+          if (cmp && Array.isArray(cmp.videos)) {
+            for (const v of cmp.videos) {
+              if (isPending(v) && v.selected) set.add(v.id);
+            }
+            if (!set.size && cmp.videos) {
+              for (const v of cmp.videos) if (isPending(v)) set.add(v.id);
+            }
+          }
+          next[key] = set;
+          return next;
+        });
+        return cmp;
+      } catch (e) {
+        notify(errText(e), "error");
+        return null;
+      } finally {
+        setCompareLoading(false);
+      }
+    }, [notify]);
+    const check = React4.useCallback(async (sub) => {
+      setBusyKey(sub.key);
+      try {
+        const cmp = await refreshCompare(sub.key, "check");
+        if (cmp) notify(`「${sub.name || sub.key}」检查完成：待下载 ${(cmp.videos || []).filter(isPending).length} 个`);
+        await reloadSubs();
+      } finally {
+        setBusyKey(null);
+      }
+    }, [refreshCompare, reloadSubs, notify]);
+    const toggleExpand = React4.useCallback(async (sub) => {
+      if (sRef.current.expanded === sub.key) {
+        setExpanded(null);
+        setCompare(null);
+        setCompareKey(null);
+        return;
+      }
+      setExpanded(sub.key);
+      setCompare(null);
+      setCompareKey(sub.key);
+      await refreshCompare(sub.key, "compare");
+    }, [refreshCompare]);
+    const doPreview = async () => {
+      const u = url.trim();
+      if (!u) {
+        notify("请先粘贴订阅链接", "error");
+        return;
+      }
+      setPreviewLoading(true);
+      setPreviewErr("");
+      setPreview(null);
+      try {
+        const res = await rpc("subs:preview", { url: u });
+        setPreview(res || null);
+        setPreviewMore(10);
+      } catch (e) {
+        setPreviewErr(errText(e));
+      } finally {
+        setPreviewLoading(false);
+      }
+    };
+    const doAdd = async () => {
+      if (!preview) return;
+      setAdding(true);
+      try {
+        const res = await rpc("subs:addPreview", { url: preview.url || url.trim() });
+        const exist = !!(preview.exist || res && res.exist);
+        notify(exist ? "已更新订阅（保留原有设置）" : "订阅已添加");
+        setPreview(null);
+        setUrl("");
+        await reloadSubs();
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setAdding(false);
+      }
+    };
+    const askRemove = (sub) => setRemoving(sub);
+    const doRemove = async () => {
+      if (!removing) return;
+      const key = removing.key;
+      setRemoving(null);
+      try {
+        await rpc("subs:remove", { key });
+        notify("已取消订阅（已下载的文件保留）");
+        if (sRef.current.expanded === key) {
+          setExpanded(null);
+          setCompare(null);
+          setCompareKey(null);
+        }
+        await reloadSubs();
+      } catch (e) {
+        notify(errText(e), "error");
+      }
+    };
+    const lastDone = React4.useRef(doneTick);
+    React4.useEffect(() => {
+      if (lastDone.current === doneTick) return;
+      lastDone.current = doneTick;
+      const cur = sRef.current.expanded;
+      if (cur) refreshCompare(cur, "compare");
+    }, [doneTick, refreshCompare]);
+    const list = Array.isArray(subs) ? subs : [];
+    const sorted = list.slice().sort((a, b) => (Number(b.addedAt) || 0) - (Number(a.addedAt) || 0));
+    const biliNotLogged = auth && auth.loggedIn === false;
+    return h4(
+      "div",
+      { className: "dc-col", style: { gap: 12 } },
+      h4("div", { className: "dc-h2" }, "订阅"),
+      biliNotLogged ? h4(Notice, { tone: "warn" }, "尚未登录哔哩哔哩：检查 B 站订阅、获取 UP 主列表等操作需要先在「设置 → 账号」中登录；Hanime 订阅不受影响。") : null,
+      h4(
+        "div",
+        { className: "dc-card" },
+        h4("div", { className: "dc-h3" }, "添加订阅"),
+        h4(
+          "div",
+          { className: "dc-row", style: { gap: 8 } },
+          h4("input", {
+            className: "dc-input dc-grow",
+            value: url,
+            onChange: (e) => setUrl(e.target.value),
+            placeholder: "粘贴 B 站 UP 主空间链接 / b23.tv 短链，或 hanime1.me 的播放清单、上传者、搜索链接",
+            onKeyDown: (e) => {
+              if (e.key === "Enter") doPreview();
+            },
+            "aria-label": "订阅链接"
+          }),
+          h4(Btn, { variant: "primary", onClick: doPreview, disabled: previewLoading || !url.trim() }, previewLoading ? h4(Spinner, { label: "搜索中" }) : "搜索订阅")
+        ),
+        h4(
+          "div",
+          { className: "dc-hint", style: { marginTop: 6 } },
+          "支持：B 站 UP 主空间（space.bilibili.com/<mid> 或 b23.tv 短链）；Hanime1.me 播放清单（/playlist?list=…）、上传者（/user/<数字>）、搜索（/search?query=…）。"
+        ),
+        previewErr ? h4("div", { style: { marginTop: 10 } }, h4(Notice, { tone: "error" }, previewErr)) : null,
+        preview ? h4(PreviewBox, {
+          preview,
+          more: previewMore,
+          adding,
+          onMore: () => setPreviewMore((n) => n + 10),
+          onAdd: doAdd,
+          onCancel: () => {
+            setPreview(null);
+            setPreviewErr("");
+          },
+          notify
+        }) : null
+      ),
+      h4(
+        "div",
+        { className: "dc-row" },
+        h4("div", { className: "dc-h3" }, `我的订阅（${list.length}）`),
+        h4("span", { className: "dc-grow" }),
+        h4(
+          "span",
+          { className: "dc-hint" },
+          settings && settings.subAutoCheck ? `后台自动检测已开启：每 ${settings.subCheckInterval || 60} 分钟` : "后台自动检测未开启（可在「设置 → 订阅下载」中开启）"
+        )
+      ),
+      sorted.length ? sorted.map((sub) => h4(SubCard, {
+        key: sub.key,
+        sub,
+        expanded: expanded === sub.key,
+        compare: compareKey === sub.key ? compare : null,
+        compareLoading: compareLoading && compareKey === sub.key,
+        selected: selected[sub.key],
+        setSelected: (next) => setSelected((prev) => ({ ...prev, [sub.key]: next })),
+        busyKey,
+        downloading,
+        notify,
+        reloadSubs,
+        onOpenSettings: onOpenSettings || (() => {
+        }),
+        onToggleExpand: toggleExpand,
+        onCheck: check,
+        onRefreshCompare: refreshCompare,
+        onRemove: askRemove
+      })) : h4("div", { className: "dc-empty" }, "还没有订阅。在上方粘贴链接，搜索后添加到订阅列表。"),
+      removing ? h4(Modal, {
+        title: "取消订阅",
+        width: 440,
+        onClose: () => setRemoving(null),
+        footer: h4(
+          React4.Fragment,
+          null,
+          h4(Btn, { onClick: () => setRemoving(null) }, "再想想"),
+          h4(Btn, { variant: "danger", onClick: doRemove }, "确定取消订阅")
+        )
+      }, h4(
+        "div",
+        { className: "dc-col", style: { gap: 8 } },
+        h4("div", null, `确定取消订阅「${removing.name || removing.key}」吗？`),
+        h4("div", { className: "dc-hint" }, "这会删除订阅及其设置（更新范围、自动下载、忽略清单等），但不会删除已经下载到本地的文件。")
+      )) : null
+    );
+  }
+
+  // src/client/pages/FilesPage.jsx
+  var React5 = __toESM(__require("react"), 1);
+  var h5 = React5.createElement;
+  var AUDIO_RE = /\.(mp3|m4a|flac|opus|wav|aac|ogg|wma)$/i;
+  function normalize(res) {
+    const arr = Array.isArray(res) ? res : res && Array.isArray(res.files) ? res.files : [];
+    return arr.map((f, i) => {
+      const path = f.path || "";
+      const name = f.name || (path ? String(path).split(/[\\/]/).pop() : "");
+      const type = f.type === "audio" || !f.type && AUDIO_RE.test(path || name) ? "audio" : "video";
+      return {
+        key: path || String(i),
+        name,
+        fullName: f.fullName || f.filename || name,
+        path,
+        size: Number(f.size) || 0,
+        mtime: Number(f.mtime) || 0,
+        type,
+        tags: Array.isArray(f.tags) ? f.tags : [],
+        taggable: f.taggable !== false,
+        tagged: !!f.tagged
+      };
+    });
+  }
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+    }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch {
+      return false;
+    }
+  }
+  function FileRow({ f, copying, onCopy, onRemove }) {
+    const [showAll, setShowAll] = React5.useState(false);
+    const shown = showAll ? f.tags : f.tags.slice(0, 8);
+    return h5(
+      "div",
+      { className: "dc-item", style: { alignItems: "flex-start" } },
+      h5(Tag, { tone: f.type === "audio" ? "brand" : null }, f.type === "audio" ? "音频" : "视频"),
+      h5(
+        "div",
+        { className: "dc-grow", style: { minWidth: 0 } },
+        h5(
+          "div",
+          { style: { fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: f.path },
+          f.name || f.fullName || "（未命名）"
+        ),
+        h5(
+          "div",
+          { className: "dc-item-sub" },
+          h5("span", null, fmtSize(f.size)),
+          f.mtime ? h5("span", null, fmtTime(f.mtime)) : null,
+          f.path ? h5("span", { title: f.path, style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 420 } }, f.path) : null
+        ),
+        h5(
+          "div",
+          { className: "dc-tags", style: { marginTop: 4 } },
+          f.tags.length ? shown.map((t, i) => h5(Tag, { key: `${t}-${i}`, title: String(t) }, String(t))) : f.taggable ? h5("span", { className: "dc-hint" }, "尚未打标") : h5("span", { className: "dc-hint" }, "无可用标签"),
+          f.tags.length > 8 ? h5("button", { type: "button", className: "dc-link", onClick: () => setShowAll((v) => !v) }, showAll ? "收起" : `+${f.tags.length - 8}`) : null
+        )
+      ),
+      h5(
+        "div",
+        { className: "dc-row", style: { gap: 6, flexShrink: 0 } },
+        h5(Btn, { size: "sm", variant: "ghost", onClick: () => onCopy(f.path, "路径"), disabled: !f.path, title: "复制完整路径" }, copying ? "复制中…" : "复制路径"),
+        h5(Btn, { size: "sm", variant: "ghost", onClick: () => onRemove(f) }, "删除")
+      )
+    );
+  }
+  function FilesPage({ notify, filesTick }) {
+    const [filter, setFilter] = React5.useState("all");
+    const [data, setData] = React5.useState(null);
+    const [loading, setLoading] = React5.useState(false);
+    const [tagging, setTagging] = React5.useState(false);
+    const [copying, setCopying] = React5.useState(false);
+    const [removing, setRemoving] = React5.useState(null);
+    const [deleting, setDeleting] = React5.useState(false);
+    const dataRef = React5.useRef(null);
+    dataRef.current = data;
+    const load = React5.useCallback(async (silent) => {
+      if (!silent) setLoading(true);
+      try {
+        const res = await rpc("files:list");
+        const root2 = res && (res.root || res.dir || res.downloadDir) ? res.root || res.dir || res.downloadDir : "";
+        setData({ files: normalize(res), root: root2 });
+      } catch (e) {
+        notify(errText(e), "error");
+        setData({ files: [], root: "" });
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    }, [notify]);
+    React5.useEffect(() => {
+      load();
+    }, [load]);
+    const lastTick = React5.useRef(filesTick);
+    React5.useEffect(() => {
+      if (lastTick.current === filesTick) return;
+      lastTick.current = filesTick;
+      load(true);
+    }, [filesTick, load]);
+    const copy = async (text, label) => {
+      if (!text) return;
+      setCopying(true);
+      const ok = await copyText(text);
+      setCopying(false);
+      if (ok) notify(`${label}已复制`);
+      else notify(`复制失败，请手动选择复制：${text}`, "error");
+    };
+    const openRoot = async () => {
+      const root2 = dataRef.current && dataRef.current.root;
+      if (!root2) {
+        notify("尚未获取到下载目录", "error");
+        return;
+      }
+      try {
+        await rpc("files:open", { path: root2 });
+      } catch (e) {
+        notify("当前版本不支持直接打开文件夹，请复制目录后手动打开。", "error");
+      }
+    };
+    const tagAll = async () => {
+      setTagging(true);
+      try {
+        const res = await rpc("tags:tagAll");
+        const r = res || {};
+        notify(`一键打标完成：新增 ${r.tagged || 0} 个，已有 ${r.already || 0} 个，无标签 ${r.empty || 0} 个，无法识别 ${r.unrecognized || 0} 个${r.failed ? `，失败 ${r.failed} 个` : ""}`);
+        await load(true);
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setTagging(false);
+      }
+    };
+    const doRemove = async () => {
+      if (!removing) return;
+      setDeleting(true);
+      try {
+        await rpc("files:trash", { path: removing.path });
+        notify("已将文件移至回收站");
+        setRemoving(null);
+        await load(true);
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setDeleting(false);
+      }
+    };
+    const files = data ? data.files : [];
+    const shown = files.filter((f) => filter === "all" || f.type === filter);
+    const totalSize = files.reduce((a, f) => a + f.size, 0);
+    const root = data && data.root ? data.root : "";
+    return h5(
+      "div",
+      { className: "dc-col", style: { gap: 10 } },
+      h5(
+        "div",
+        { className: "dc-row" },
+        h5("div", { className: "dc-h2" }, "资源管理"),
+        h5("span", { className: "dc-grow" }),
+        h5("span", { className: "dc-hint" }, `共 ${files.length} 个媒体文件 · ${fmtSize(totalSize)}`)
+      ),
+      h5(
+        "div",
+        { className: "dc-card" },
+        h5(
+          "div",
+          { className: "dc-row", style: { gap: 8 } },
+          h5("span", { className: "dc-hint", style: { flexShrink: 0 } }, "下载目录"),
+          h5("span", {
+            className: "dc-grow",
+            title: root || "尚未获取",
+            style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12.5 }
+          }, root || "—"),
+          h5(Btn, { size: "sm", onClick: () => copy(root, "目录"), disabled: !root || copying }, "复制目录"),
+          h5(Btn, { size: "sm", onClick: openRoot, disabled: !root }, "打开目录"),
+          h5(Btn, { size: "sm", onClick: tagAll, disabled: tagging || loading }, tagging ? h5(Spinner, { label: "打标中" }) : "一键打标"),
+          h5(Btn, { size: "sm", onClick: () => load(), disabled: loading }, loading ? "刷新中…" : "刷新")
+        ),
+        h5(
+          "div",
+          { className: "dc-row", style: { marginTop: 10 } },
+          h5(SegTabs, {
+            value: filter,
+            onChange: setFilter,
+            size: "sm",
+            options: [
+              { value: "all", label: "全部", count: files.length },
+              { value: "video", label: "视频", count: files.filter((f) => f.type === "video").length },
+              { value: "audio", label: "音频", count: files.filter((f) => f.type === "audio").length }
+            ]
+          }),
+          h5("span", { className: "dc-grow" }),
+          h5("span", { className: "dc-hint" }, "按修改时间从新到旧")
+        ),
+        h5(
+          "div",
+          { className: "dc-hint", style: { marginTop: 8 } },
+          "标签来自哔哩哔哩、YouTube 与 Hanime 的视频标签；「一键打标」会根据文件名识别 B 站 BV 号、YouTube 视频 ID 或 Hanime 数字 ID，为缺失标签的本地文件补齐标签。删除操作会将文件移至系统回收站。"
+        ),
+        loading && !data ? h5("div", { className: "dc-empty" }, h5(Spinner, { label: "正在扫描下载目录…" })) : shown.length ? h5(
+          "div",
+          { className: "dc-col", style: { gap: 0, marginTop: 10 } },
+          shown.map((f) => h5(FileRow, { key: f.key, f, copying, onCopy: copy, onRemove: setRemoving }))
+        ) : h5(Empty, null, files.length ? "当前筛选下没有文件" : "下载目录中还没有媒体文件。在「资源获取」中下载的视频会出现在这里。")
+      ),
+      removing ? h5(Modal, {
+        title: "删除文件",
+        width: 460,
+        onClose: () => {
+          if (!deleting) setRemoving(null);
+        },
+        footer: h5(
+          React5.Fragment,
+          null,
+          h5(Btn, { onClick: () => setRemoving(null), disabled: deleting }, "取消"),
+          h5(Btn, { variant: "danger", onClick: doRemove, disabled: deleting }, deleting ? h5(Spinner, null) : "移到回收站")
+        )
+      }, h5(
+        "div",
+        { className: "dc-col", style: { gap: 8 } },
+        h5("div", null, "确定删除以下文件吗？"),
+        h5("div", { className: "dc-hint", style: { wordBreak: "break-all" } }, removing.path || removing.name),
+        h5("div", { className: "dc-hint" }, "文件会被移动到系统回收站，可稍后恢复。")
+      )) : null
+    );
+  }
+
+  // src/client/pages/SettingsPage.jsx
+  var React6 = __toESM(__require("react"), 1);
+  var h6 = React6.createElement;
+  function toQrImage(res) {
+    let image = res.png || res.image || res.dataUrl || res.qrDataUrl || "";
+    if (typeof image === "string" && image && !/^(data:|https?:|blob:)/.test(image)) image = `data:image/png;base64,${image}`;
+    return image;
+  }
+  function QRDialog({ notify, onClose, onLoggedIn }) {
+    const [qr, setQr] = React6.useState(null);
+    const [state, setState] = React6.useState("loading");
+    const [message, setMessage] = React6.useState("");
+    const keyRef = React6.useRef("");
+    const aliveRef = React6.useRef(true);
+    const timerRef = React6.useRef(0);
+    const start = React6.useCallback(async () => {
+      clearTimeout(timerRef.current);
+      setState("loading");
+      setMessage("");
+      setQr(null);
+      try {
+        const res = await rpc("auth:qrStart");
+        if (!aliveRef.current) return;
+        const key = res && (res.qrcodeKey || res.key || res.qrKey);
+        if (!key) throw new Error("宿主未返回二维码标识，请确认插件宿主已更新");
+        keyRef.current = key;
+        setQr({ key, image: toQrImage(res), url: res.qrUrl || res.url || "" });
+        setState("waiting");
+      } catch (e) {
+        if (!aliveRef.current) return;
+        setState("error");
+        setMessage(errText(e));
+      }
+    }, []);
+    React6.useEffect(() => {
+      aliveRef.current = true;
+      start();
+      return () => {
+        aliveRef.current = false;
+        clearTimeout(timerRef.current);
+      };
+    }, [start]);
+    React6.useEffect(() => {
+      if (state !== "waiting" && state !== "scanned") return void 0;
+      let stopped = false;
+      const tick = async () => {
+        try {
+          const res = await rpc("auth:qrPoll", { qrcodeKey: keyRef.current, key: keyRef.current });
+          if (stopped || !aliveRef.current) return;
+          const code = res && res.code != null ? Number(res.code) : null;
+          const st = String(res && (res.status || res.state) || "");
+          const ok = !!(res && (res.loggedIn === true || res.loggedIn !== false && (code === 0 || st === "success" || st === "confirmed" || st === "done")));
+          if (ok) {
+            setState("success");
+            setMessage("登录成功");
+            notify("哔哩哔哩登录成功");
+            onLoggedIn && onLoggedIn();
+            return;
+          }
+          if (code === 86038 || st === "expired" || st === "timeout") {
+            setState("expired");
+            setMessage("二维码已过期，请重新获取");
+            return;
+          }
+          if (code === 86090 || st === "scanned") setState("scanned");
+          else if (code === 86101 || st === "waiting" || st === "new" || code == null) setState("waiting");
+          else {
+            setState("error");
+            setMessage(res && (res.message || res.msg) || `扫码登录失败（状态 ${code != null ? code : st}）`);
+            return;
+          }
+        } catch (e) {
+          if (stopped || !aliveRef.current) return;
+          setMessage(errText(e));
+        }
+        if (!stopped && aliveRef.current) timerRef.current = setTimeout(tick, 2e3);
+      };
+      timerRef.current = setTimeout(tick, 1500);
+      return () => {
+        stopped = true;
+        clearTimeout(timerRef.current);
+      };
+    }, [state, notify, onLoggedIn]);
+    const stateText = state === "loading" ? "正在获取二维码…" : state === "waiting" ? "请使用哔哩哔哩 App 扫描二维码登录" : state === "scanned" ? "已扫码，请在手机上确认登录" : state === "expired" ? "二维码已过期" : state === "success" ? "登录成功" : "获取二维码失败";
+    return h6(
+      Modal,
+      { title: "哔哩哔哩扫码登录", onClose, width: 420, footer: h6(React6.Fragment, null, h6(Btn, { onClick: onClose }, "关闭")) },
+      h6(
+        "div",
+        { className: "dc-col", style: { alignItems: "center", gap: 10 } },
+        state === "loading" ? h6("div", { className: "dc-empty" }, h6(Spinner, { label: "正在获取登录二维码…" })) : qr && qr.image ? h6(
+          "div",
+          { style: { background: "#fff", padding: 10, borderRadius: 10, width: 210, height: 210, display: "flex", alignItems: "center", justifyContent: "center" } },
+          h6("img", { src: qr.image, alt: "哔哩哔哩登录二维码", style: { width: 190, height: 190, display: qr.image.startsWith("data:") ? "block" : "none" } }),
+          !qr.image.startsWith("data:") ? h6("a", { href: qr.image, target: "_blank", rel: "noreferrer" }, "打开二维码图片") : null
+        ) : h6("div", { className: "dc-empty" }, "未能获取二维码图片"),
+        h6("div", { style: { fontWeight: 500 } }, stateText),
+        message ? h6("div", { className: "dc-hint", style: { textAlign: "center" } }, message) : null,
+        state === "expired" || state === "error" ? h6(Btn, { variant: "primary", size: "sm", onClick: start }, "重新获取二维码") : null,
+        state === "waiting" || state === "scanned" ? h6(Btn, { size: "sm", variant: "ghost", onClick: start }, "换一张二维码") : null,
+        h6("div", { className: "dc-hint", style: { textAlign: "center" } }, "登录态会保存在本机数据目录，退出 DSH 后仍可复用；如登录失效，重新扫码即可。")
+      )
+    );
+  }
+  function CookieDialog({ notify, onClose, onLoggedIn }) {
+    const [text, setText] = React6.useState("");
+    const [busy, setBusy] = React6.useState(false);
+    const submit = async () => {
+      if (!text.trim()) {
+        notify("请先粘贴 Cookie 内容", "error");
+        return;
+      }
+      setBusy(true);
+      try {
+        const res = await rpc("auth:importCookies", { cookie: text.trim() });
+        if (res && res.loggedIn === false) notify("Cookie 已导入，但未能确认登录状态，请检查内容是否有效");
+        else notify("Cookie 已导入");
+        await new Promise((r) => setTimeout(r, 300));
+        onLoggedIn && onLoggedIn();
+        onClose();
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setBusy(false);
+      }
+    };
+    return h6(
+      Modal,
+      {
+        title: "导入浏览器 Cookie",
+        onClose,
+        width: 560,
+        footer: h6(
+          React6.Fragment,
+          null,
+          h6(Btn, { onClick: onClose, disabled: busy }, "取消"),
+          h6(Btn, { variant: "primary", onClick: submit, disabled: busy }, busy ? h6(Spinner, { label: "导入中" }) : "导入")
+        )
+      },
+      h6(
+        "div",
+        { className: "dc-col", style: { gap: 8 } },
+        h6(
+          "div",
+          { className: "dc-hint" },
+          "在已登录哔哩哔哩的浏览器中打开 bilibili.com，从开发者工具 Network 面板复制任意请求的 Cookie 请求头，或粘贴 Netscape 格式的 Cookie 文本。Cookie 仅保存在本机数据目录，用于获取登录后才能访问的视频信息。"
+        ),
+        h6("textarea", {
+          className: "dc-input dc-textarea",
+          rows: 7,
+          value: text,
+          onChange: (e) => setText(e.target.value),
+          placeholder: "SESSDATA=...; bili_jct=...; DedeUserID=...",
+          spellCheck: false,
+          "aria-label": "Cookie 内容",
+          style: { width: "100%", boxSizing: "border-box", resize: "vertical", fontFamily: "ui-monospace, Menlo, Consolas, monospace", fontSize: 12 }
+        })
+      )
+    );
+  }
+  function SettingsPage({ settings, version, auth, notify, onSettingsChanged, onRefreshAuth, onRefreshSubs }) {
+    const [tab, setTab] = React6.useState("sub");
+    const [draft, setDraft] = React6.useState(null);
+    const [saving, setSaving] = React6.useState(false);
+    const [testing, setTesting] = React6.useState(false);
+    const [testRes, setTestRes] = React6.useState(null);
+    const [checking, setChecking] = React6.useState(false);
+    const [updRes, setUpdRes] = React6.useState(null);
+    const [updErr, setUpdErr] = React6.useState("");
+    const [engineBusy, setEngineBusy] = React6.useState(false);
+    const [engineRes, setEngineRes] = React6.useState(null);
+    const [qrOpen, setQrOpen] = React6.useState(false);
+    const [cookieOpen, setCookieOpen] = React6.useState(false);
+    const [loggingOut, setLoggingOut] = React6.useState(false);
+    React6.useEffect(() => {
+      if (settings) setDraft({ ...settings });
+    }, [settings]);
+    const put = (patch) => setDraft((d) => ({ ...d || {}, ...patch }));
+    const save = async (patch) => {
+      setSaving(true);
+      try {
+        const res = await rpc("settings:set", patch);
+        let next = null;
+        if (res && typeof res === "object") next = res.settings || res;
+        if (!next || !Object.keys(next).length) next = { ...draft || {}, ...patch };
+        onSettingsChanged && onSettingsChanged(next);
+        notify("设置已保存");
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setSaving(false);
+      }
+    };
+    const saveSub = () => {
+      if (!draft) return;
+      const iv = Number(draft.subCheckInterval);
+      if (!Number.isInteger(iv) || iv < 5 || iv > 1440) {
+        notify("自动检测间隔需为 5–1440 之间的整数（分钟）", "error");
+        return;
+      }
+      save({
+        downloadDir: String(draft.downloadDir || "").trim(),
+        subAutoCheck: !!draft.subAutoCheck,
+        subCheckInterval: iv
+      });
+    };
+    const saveNet = () => {
+      if (!draft) return;
+      const con = Number(draft.concurrency);
+      if (!Number.isInteger(con) || con < 1 || con > 10) {
+        notify("最大并行数需为 1–10 之间的整数", "error");
+        return;
+      }
+      const sp = Number(draft.maxSpeed);
+      if (!Number.isFinite(sp) || sp < 0) {
+        notify("限速需为不小于 0 的数值（KB/s）", "error");
+        return;
+      }
+      if (draft.proxyMode === "custom" && !String(draft.proxyUrl || "").trim()) {
+        notify("自定义代理模式下需要填写代理地址", "error");
+        return;
+      }
+      save({
+        proxyMode: draft.proxyMode || "system",
+        proxyUrl: String(draft.proxyUrl || "").trim(),
+        concurrency: con,
+        maxSpeed: Math.floor(sp)
+      });
+    };
+    const testProxy = async () => {
+      setTesting(true);
+      setTestRes(null);
+      try {
+        const res = await rpc("proxy:test");
+        setTestRes(res || {});
+      } catch (e) {
+        setTestRes({ error: errText(e) });
+      } finally {
+        setTesting(false);
+      }
+    };
+    const checkUpdate = async () => {
+      setChecking(true);
+      setUpdRes(null);
+      setUpdErr("");
+      try {
+        const res = await rpc("update:check");
+        setUpdRes(res || {});
+      } catch (e) {
+        setUpdErr(errText(e));
+      } finally {
+        setChecking(false);
+      }
+    };
+    const updateEngine = async () => {
+      setEngineBusy(true);
+      setEngineRes(null);
+      try {
+        const res = await rpc("engine:update");
+        setEngineRes(res || {});
+        const failed = res && res.ok === false;
+        notify(failed ? res.error || res.message || "下载引擎更新失败" : res && res.message ? res.message : "下载引擎已更新", failed ? "error" : "info");
+      } catch (e) {
+        setEngineRes({ ok: false, error: errText(e) });
+        notify(errText(e), "error");
+      } finally {
+        setEngineBusy(false);
+      }
+    };
+    const logout = async () => {
+      setLoggingOut(true);
+      try {
+        await rpc("auth:logout");
+        notify("已退出哔哩哔哩登录");
+        onRefreshAuth && onRefreshAuth();
+        onRefreshSubs && onRefreshSubs();
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setLoggingOut(false);
+      }
+    };
+    if (!draft) {
+      return h6("div", { className: "dc-page" }, h6("div", { className: "dc-empty" }, h6(Spinner, { label: "正在加载设置…" })));
+    }
+    const loggedIn = !!(auth && auth.loggedIn);
+    const proxyMode = draft.proxyMode || "system";
+    const curVer = version && version.version ? version.version : "";
+    const updText = (() => {
+      if (!updRes) return "";
+      if (updRes.notes == null) return "";
+      if (typeof updRes.notes === "string") return updRes.notes;
+      if (typeof updRes.notes === "object") return updRes.notes.zh || updRes.notes.body || updRes.notes.en || "";
+      return String(updRes.notes);
+    })();
+    return h6(
+      "div",
+      { className: "dc-col", style: { gap: 12 } },
+      h6("div", { className: "dc-h2" }, "设置"),
+      h6(SegTabs, {
+        value: tab,
+        onChange: setTab,
+        options: [
+          { value: "sub", label: "订阅下载" },
+          { value: "account", label: "账号管理" },
+          { value: "net", label: "网络" },
+          { value: "about", label: "更新" }
+        ]
+      }),
+      tab === "sub" && h6(
+        "div",
+        { className: "dc-card dc-col", style: { gap: 10 } },
+        h6("div", { className: "dc-h3" }, "订阅下载"),
+        h6(
+          Field,
+          { label: "下载目录", hint: "留空使用默认目录（插件数据目录下的 downloads）。填写绝对路径即可自定义；目录必须可写，否则宿主会报错提示。" },
+          h6("input", { className: "dc-input", value: draft.downloadDir || "", placeholder: "例如 D:\\Downloads\\捕梦网", onChange: (e) => put({ downloadDir: e.target.value }), spellCheck: false })
+        ),
+        h6(
+          "div",
+          { className: "dc-col", style: { gap: 4 } },
+          h6(
+            "label",
+            { className: "dc-check" },
+            h6("input", { type: "checkbox", checked: !!draft.subAutoCheck, onChange: (e) => put({ subAutoCheck: e.target.checked }) }),
+            h6("span", null, "开启后台自动检测订阅更新")
+          ),
+          h6("span", { className: "dc-hint" }, "默认关闭。开启后会在启动后的一个检测间隔后开始逐个订阅串行检测；首次检测只建立基线，不会自动下载也不会提示；之后对新视频自动下载仅对在「订阅设置」中开启了「发现新视频自动下载」的订阅生效。")
+        ),
+        h6(
+          Field,
+          { label: "自动检测间隔（分钟）", hint: "范围 5–1440，默认 60。修改后需保存，后台定时器会立即按新间隔生效。" },
+          h6("input", { className: "dc-input", type: "number", min: 5, max: 1440, step: 1, value: draft.subCheckInterval ?? 60, onChange: (e) => put({ subCheckInterval: e.target.value === "" ? "" : Number(e.target.value) }) })
+        ),
+        h6(
+          "div",
+          { className: "dc-row" },
+          h6(Btn, { variant: "primary", onClick: saveSub, disabled: saving }, saving ? h6(Spinner, null) : "保存"),
+          h6("span", { className: "dc-hint" }, "保存后立即生效。")
+        ),
+        h6(Notice, null, "云同步与自动上传（绿联云）将在后续版本提供，当前版本的设置中不包含云同步配置。")
+      ),
+      tab === "account" && h6(
+        "div",
+        { className: "dc-col", style: { gap: 12 } },
+        h6(
+          "div",
+          { className: "dc-card dc-col", style: { gap: 10 } },
+          h6("div", { className: "dc-h3" }, "哔哩哔哩账号"),
+          h6(
+            "div",
+            { className: "dc-row", style: { gap: 10 } },
+            loggedIn && auth && auth.face ? h6(Thumb, { src: auth.face, w: 56, hgt: 56, radius: 28 }) : null,
+            h6(
+              "div",
+              { className: "dc-col dc-grow", style: { gap: 3 } },
+              h6(
+                "div",
+                { className: "dc-row", style: { gap: 8 } },
+                h6(Tag, { tone: loggedIn ? "ok" : null }, loggedIn ? "已登录" : "未登录"),
+                loggedIn ? h6("span", { className: "dc-h2" }, auth && (auth.uname || auth.name) || "哔哩哔哩用户") : null,
+                loggedIn && auth && auth.mid ? h6("span", { className: "dc-hint" }, `UID ${auth.mid}`) : null
+              ),
+              h6("div", { className: "dc-hint" }, loggedIn ? "登录态已保存在本机数据目录；可用于获取 B 站订阅、UP 主列表、视频解析与打标。" : "未登录时仍可解析与下载公开视频，但登录后才能获取充电专属视频、订阅列表与个人化信息。")
+            )
+          ),
+          loggedIn ? h6(
+            "div",
+            { className: "dc-row" },
+            h6(Btn, { onClick: () => setQrOpen(true) }, "重新扫码登录"),
+            h6(Btn, { variant: "danger", onClick: logout, disabled: loggingOut }, loggingOut ? h6(Spinner, null) : "退出登录")
+          ) : h6(
+            "div",
+            { className: "dc-row" },
+            h6(Btn, { variant: "primary", onClick: () => setQrOpen(true) }, "扫码登录"),
+            h6(Btn, { onClick: () => setCookieOpen(true) }, "导入浏览器 Cookie")
+          ),
+          h6("div", { className: "dc-hint" }, "浏览器 Cookie 导入适合无法扫码时使用；Cookie 只保存在本机，不会上传或同步。")
+        ),
+        h6(
+          "div",
+          { className: "dc-card dc-col", style: { gap: 8 } },
+          h6("div", { className: "dc-h3" }, "绿联云（UGREEN）"),
+          h6(Notice, null, "绿联云同步、账号登录与自动上传将在后续版本提供。当前版本不需要配置绿联云账号。")
+        )
+      ),
+      tab === "net" && h6(
+        "div",
+        { className: "dc-card dc-col", style: { gap: 10 } },
+        h6("div", { className: "dc-h3" }, "网络"),
+        h6(
+          Field,
+          { label: "代理模式", hint: "B 站相关请求固定直连，不受此代理设置影响；其他站点（YouTube / Hanime 等）按此设置走代理。" },
+          h6(
+            "select",
+            { className: "dc-input dc-select", value: proxyMode, onChange: (e) => put({ proxyMode: e.target.value }) },
+            h6("option", { value: "system" }, "跟随系统代理"),
+            h6("option", { value: "direct" }, "直连（不使用代理）"),
+            h6("option", { value: "custom" }, "自定义代理")
+          )
+        ),
+        proxyMode === "custom" ? h6(
+          Field,
+          { label: "代理地址", hint: "例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080" },
+          h6("input", { className: "dc-input", value: draft.proxyUrl || "", placeholder: "http://127.0.0.1:7890", onChange: (e) => put({ proxyUrl: e.target.value }), spellCheck: false })
+        ) : null,
+        h6(
+          Field,
+          { label: "最大并行下载数", hint: "范围 1–10，默认 2。超过并行数的下载任务会排队等待。" },
+          h6("input", { className: "dc-input", type: "number", min: 1, max: 10, step: 1, value: draft.concurrency ?? 2, onChange: (e) => put({ concurrency: e.target.value === "" ? "" : Number(e.target.value) }) })
+        ),
+        h6(
+          Field,
+          { label: "限速（KB/s）", hint: "0 或留空表示不限速；填写正数表示每个下载任务的最大速度。" },
+          h6("input", { className: "dc-input", type: "number", min: 0, step: 1, value: draft.maxSpeed ?? 0, onChange: (e) => put({ maxSpeed: e.target.value === "" ? 0 : Number(e.target.value) }) })
+        ),
+        h6(
+          "div",
+          { className: "dc-row" },
+          h6(Btn, { variant: "primary", onClick: saveNet, disabled: saving }, saving ? h6(Spinner, null) : "保存"),
+          h6(Btn, { onClick: testProxy, disabled: testing }, testing ? h6(Spinner, { label: "测试中" }) : "测试连接"),
+          h6("span", { className: "dc-hint" }, "测试会分别请求 B 站与 YouTube，并显示实际使用的代理。")
+        ),
+        testRes ? h6(
+          "div",
+          { className: "dc-card dc-col", style: { gap: 6, background: "var(--dc-fill)" } },
+          testRes.error ? h6(Notice, { tone: "error" }, testRes.error) : null,
+          testRes.proxy != null ? h6("div", { className: "dc-hint" }, `实际代理：${testRes.proxy || "（无，直连）"}`) : null,
+          testRes.bilibili ? h6(
+            "div",
+            { className: "dc-row", style: { gap: 8 } },
+            h6(Tag, { tone: testRes.bilibili.ok ? "ok" : "danger" }, "哔哩哔哩"),
+            h6("span", { className: "dc-hint" }, testRes.bilibili.ok ? `连通 · ${testRes.bilibili.ms != null ? `${testRes.bilibili.ms} ms` : "耗时未知"}` : `不可达 · ${testRes.bilibili.error || "请求失败"}`)
+          ) : null,
+          testRes.youtube ? h6(
+            "div",
+            { className: "dc-row", style: { gap: 8 } },
+            h6(Tag, { tone: testRes.youtube.ok ? "ok" : "danger" }, "YouTube"),
+            h6("span", { className: "dc-hint" }, testRes.youtube.ok ? `连通 · ${testRes.youtube.ms != null ? `${testRes.youtube.ms} ms` : "耗时未知"}` : `不可达 · ${testRes.youtube.error || "请求失败"}`)
+          ) : null,
+          !testRes.bilibili && !testRes.youtube && !testRes.error ? h6("div", { className: "dc-hint" }, "测试已完成。") : null
+        ) : null
+      ),
+      tab === "about" && h6(
+        "div",
+        { className: "dc-col", style: { gap: 12 } },
+        h6(
+          "div",
+          { className: "dc-card dc-col", style: { gap: 8 } },
+          h6("div", { className: "dc-h3" }, "更新"),
+          h6(
+            "div",
+            { className: "dc-row", style: { gap: 8 } },
+            h6("span", { className: "dc-hint" }, "当前插件版本"),
+            h6("span", { style: { fontWeight: 600 } }, `v${curVer || "—"}`),
+            h6("span", { className: "dc-grow" }),
+            h6(Btn, { size: "sm", onClick: checkUpdate, disabled: checking }, checking ? h6(Spinner, { label: "检查中" }) : "检查更新")
+          ),
+          h6("div", { className: "dc-hint" }, "插件本身通过 DSH 插件管理器 / 安装源升级（GitHub 仓库：charlotte-lxy/dsh-dreamcatcher）。这里的「检查更新」查询最新发布版本；下载、流媒体解析依赖插件自带的下载引擎，可在下方单独更新。"),
+          updErr ? h6(Notice, { tone: "error" }, updErr) : null,
+          updRes ? updRes.error ? h6(Notice, { tone: "error" }, updRes.error) : updRes.hasUpdate || updRes.latest && curVer && updRes.latest !== curVer && updRes.latest !== `v${curVer}` ? h6(
+            "div",
+            { className: "dc-col", style: { gap: 6 } },
+            h6(Notice, { tone: "warn" }, `发现新版本：v${String(updRes.latest || "").replace(/^v/, "")}（当前 v${updRes.current || curVer}）。请通过 DSH 插件管理器更新插件，或从 GitHub Releases 重新安装。`),
+            updText ? h6("div", { className: "dc-hint", style: { whiteSpace: "pre-wrap", maxHeight: 160, overflow: "auto" } }, updText) : null,
+            updRes.url ? h6("a", { href: updRes.url, target: "_blank", rel: "noreferrer", style: { color: "var(--dc-brand)", fontSize: 12.5 } }, "打开发布页面") : null
+          ) : h6("div", { className: "dc-hint" }, `已是最新版本（v${updRes.current || curVer || "—"}）${updRes.latest ? `，最新发布 v${String(updRes.latest).replace(/^v/, "")}` : ""}。`) : null
+        ),
+        h6(
+          "div",
+          { className: "dc-card dc-col", style: { gap: 8 } },
+          h6("div", { className: "dc-h3" }, "下载引擎（yt-dlp / ffmpeg）"),
+          h6("div", { className: "dc-hint" }, "流媒体解析与下载依赖插件数据目录下的 yt-dlp 与 ffmpeg。点击「更新下载引擎」会从 GitHub 检查并更新 yt-dlp（以及替换缺失的 ffmpeg）；首次使用若引擎不存在也会自动补齐，需联网下载。"),
+          h6(
+            "div",
+            { className: "dc-row" },
+            h6(Btn, { onClick: updateEngine, disabled: engineBusy }, engineBusy ? h6(Spinner, { label: "更新中，可能需要几分钟" }) : "更新下载引擎")
+          ),
+          engineRes ? engineRes.ok === false ? h6(Notice, { tone: "error" }, `下载引擎更新失败：${engineRes.error || engineRes.message || "未知错误"}`) : h6(Notice, { tone: "ok" }, `${engineRes.message || "下载引擎已是最新或更新完成"}${engineRes.version ? `（yt-dlp ${engineRes.version}）` : ""}${engineRes.ffmpeg === false ? "；ffmpeg 不可用" : ""}`) : null
+        )
+      ),
+      qrOpen ? h6(QRDialog, { notify, onClose: () => setQrOpen(false), onLoggedIn: () => {
+        onRefreshAuth && onRefreshAuth();
+      } }) : null,
+      cookieOpen ? h6(CookieDialog, { notify, onClose: () => setCookieOpen(false), onLoggedIn: () => {
+        onRefreshAuth && onRefreshAuth();
+      } }) : null
+    );
+  }
+
+  // src/client/pages/Dialogs.jsx
+  var React7 = __toESM(__require("react"), 1);
+  var h7 = React7.createElement;
+  function TaskRow({ t, onCancel, onRemove }) {
+    const active = t.status === "downloading" || t.status === "queued";
+    const tone = t.status === "done" ? "ok" : t.status === "failed" ? "danger" : t.status === "downloading" ? "brand" : "";
+    return h7(
+      "div",
+      { className: "dc-item", style: { flexWrap: "nowrap", alignItems: "flex-start" } },
+      h7(
+        "div",
+        { className: "dc-grow" },
+        h7(
+          "div",
+          { className: "dc-row", style: { gap: 6 } },
+          h7(Tag, { tone }, STATUS_TEXT[t.status] || t.status),
+          h7("span", { className: "dc-item-title", style: { display: "inline" } }, t.title || t.url || "（无标题）")
+        ),
+        active ? h7("div", { style: { margin: "6px 0 2px" } }, h7(Progress, { percent: t.percent })) : null,
+        active ? h7(
+          "div",
+          { className: "dc-item-sub" },
+          h7("span", null, fmtPercent(t.percent)),
+          t.total ? h7("span", null, `${fmtSize(t.bytes || 0)} / ${fmtSize(t.total)}`) : t.bytes ? h7("span", null, fmtSize(t.bytes)) : null,
+          t.speed ? h7("span", null, fmtSpeed(t.speed)) : null,
+          Number(t.eta) > 0 ? h7("span", null, `剩余 ${fmtEta(t.eta)}`) : null,
+          t.filename ? h7("span", { title: t.filename }, t.filename) : null
+        ) : h7(
+          "div",
+          { className: "dc-item-sub" },
+          h7("span", null, fmtTime(t.updated || t.created)),
+          t.warning ? h7("span", { style: { color: "#c2710c" } }, `⚠ ${t.warning}`) : null,
+          t.error ? h7("span", { style: { color: "#e5484d" }, title: t.error }, `✕ ${t.error}`) : null
+        )
+      ),
+      active ? h7(Btn, { size: "sm", variant: "danger", onClick: () => onCancel(t.id) }, "取消") : h7(Btn, { size: "sm", variant: "ghost", onClick: () => onRemove(t.id) }, "移除")
+    );
+  }
+  function TasksDialog({ tasks, notify, onClose }) {
+    const [tab, setTab] = React7.useState("download");
+    const [filter, setFilter] = React7.useState("all");
+    const [busy, setBusy] = React7.useState(false);
+    const running = tasks.filter((t) => t.status === "downloading" || t.status === "queued");
+    const history = tasks.filter((t) => !(t.status === "downloading" || t.status === "queued"));
+    const shownRunning = filter === "done" ? [] : running;
+    const shownHistory = filter === "downloading" ? [] : history;
+    const cancel = async (id) => {
+      try {
+        await rpc("video:cancel", { id });
+        notify("已请求取消下载");
+      } catch (e) {
+        notify(errText(e), "error");
+      }
+    };
+    const removeTask = async (id) => {
+      try {
+        await rpc("tasks:remove", { id });
+      } catch (e) {
+        notify(errText(e), "error");
+      }
+    };
+    const clearHistory = async () => {
+      setBusy(true);
+      try {
+        await rpc("tasks:clear");
+        notify("已清除历史记录（进行中的任务保留）");
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setBusy(false);
+      }
+    };
+    return h7(
+      Modal,
+      {
+        title: "任务列表",
+        onClose,
+        width: 780,
+        footer: h7(Btn, { onClick: onClose }, "关闭")
+      },
+      h7(
+        "div",
+        { className: "dc-row", style: { marginBottom: 10 } },
+        h7(SegTabs, {
+          value: tab,
+          onChange: setTab,
+          options: [{ value: "download", label: "下载", count: tasks.length }, { value: "upload", label: "上传" }]
+        })
+      ),
+      tab === "upload" ? h7(Notice, null, "上传与云同步（绿联云）将在后续版本提供；当前版本仅包含下载任务。") : h7(
+        React7.Fragment,
+        null,
+        h7(
+          "div",
+          { className: "dc-row", style: { marginBottom: 8 } },
+          h7(SegTabs, {
+            value: filter,
+            onChange: setFilter,
+            size: "sm",
+            options: [{ value: "all", label: "全部" }, { value: "downloading", label: "下载中" }, { value: "done", label: "已结束" }]
+          }),
+          h7("span", { className: "dc-grow" }),
+          h7(Btn, { size: "sm", onClick: clearHistory, disabled: busy || !history.length }, busy ? h7(Spinner, null) : "清除记录")
+        ),
+        shownRunning.length ? h7("div", { className: "dc-col", style: { gap: 0 } }, shownRunning.map((t) => h7(TaskRow, { key: t.id, t, onCancel: cancel, onRemove: removeTask }))) : null,
+        shownHistory.length ? h7("div", { className: "dc-col", style: { gap: 0 } }, shownHistory.slice(0, 200).map((t) => h7(TaskRow, { key: t.id, t, onCancel: cancel, onRemove: removeTask }))) : !shownRunning.length ? h7("div", { className: "dc-empty" }, filter === "all" ? "暂无下载任务" : "没有符合条件的任务") : null,
+        filter === "all" && running.length && !history.length ? h7("div", { className: "dc-hint", style: { marginTop: 6 } }, "历史记录会在任务结束后出现在这里。") : null,
+        history.length > 200 ? h7("div", { className: "dc-hint", style: { marginTop: 6 } }, "仅显示最近 200 条历史任务。") : null
+      )
+    );
+  }
+  function SubSettingsDialog({ sub, notify, onClose, onSaved }) {
+    const [name, setName] = React7.useState(sub.name || "");
+    const [filter, setFilter] = React7.useState(sub.filter || "all");
+    const [latestOnly, setLatestOnly] = React7.useState(!!sub.latestOnly);
+    const [autoDownload, setAutoDownload] = React7.useState(!!sub.autoDownload);
+    const [busy, setBusy] = React7.useState(false);
+    const save = async () => {
+      if (!name.trim()) return notify("订阅名称不能为空", "error");
+      setBusy(true);
+      try {
+        await rpc("subs:settings", {
+          key: sub.key,
+          name: name.trim(),
+          filter,
+          latestOnly: sub.site === "bilibili" ? latestOnly : false,
+          autoDownload
+        });
+        notify("订阅设置已保存");
+        onSaved && onSaved();
+        onClose && onClose();
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setBusy(false);
+      }
+    };
+    return h7(
+      Modal,
+      {
+        title: "订阅设置",
+        onClose,
+        width: 500,
+        footer: h7(
+          React7.Fragment,
+          null,
+          h7(Btn, { onClick: onClose }, "取消"),
+          h7(Btn, { variant: "primary", onClick: save, disabled: busy }, busy ? h7(Spinner, null) : "保存")
+        )
+      },
+      h7(
+        "div",
+        { className: "dc-col", style: { gap: 12 } },
+        h7(
+          Field,
+          { label: "订阅名称", hint: "最多 60 个字符" },
+          h7("input", { className: "dc-input", value: name, maxLength: 60, onChange: (e) => setName(e.target.value) })
+        ),
+        h7(
+          Field,
+          { label: "更新范围" },
+          h7(
+            "select",
+            { className: "dc-input dc-select", value: filter, onChange: (e) => setFilter(e.target.value) },
+            h7("option", { value: "all" }, "全部视频"),
+            h7("option", { value: "normal" }, "仅普通视频"),
+            h7("option", { value: "charging" }, "仅充电视频")
+          )
+        ),
+        sub.site === "bilibili" ? h7(
+          "div",
+          { className: "dc-col", style: { gap: 4 } },
+          h7(Checkbox, { checked: latestOnly, onChange: setLatestOnly, label: "仅拉取最新视频（遇到已下载 / 已忽略的视频即停止向前翻页）" }),
+          h7("span", { className: "dc-hint" }, "开启后可减少请求；关闭时会翻完整个列表以发现所有待下载视频。")
+        ) : h7("div", { className: "dc-hint" }, "「仅拉取最新视频」仅 B 站 UP 主订阅可用。"),
+        h7(
+          "div",
+          { className: "dc-col", style: { gap: 4 } },
+          h7(Checkbox, { checked: autoDownload, onChange: setAutoDownload, label: "发现新视频时自动下载" }),
+          h7("span", { className: "dc-hint" }, "后台自动检测需在「设置 → 订阅下载」中开启；检测间隔也在那里设置。")
+        ),
+        h7(Notice, null, "云同步与自动上传将在后续版本提供；当前版本不会上传云端。"),
+        sub.ignored && sub.ignored.length ? h7("div", { className: "dc-hint" }, `该订阅有 ${sub.ignored.length} 个已忽略的视频，可在订阅详情中恢复。`) : null
+      )
+    );
+  }
+
+  // src/client/App.jsx
+  var h8 = React8.createElement;
+  var NAV = [
+    { id: "fetch", label: "资源获取" },
+    { id: "subs", label: "订阅" },
+    { id: "files", label: "资源管理" },
+    { id: "settings", label: "设置" }
+  ];
+  function App() {
+    const [nav, setNav] = React8.useState("fetch");
+    const [booting, setBooting] = React8.useState(true);
+    const [bootErr, setBootErr] = React8.useState("");
+    const [settings, setSettings] = React8.useState(null);
+    const [tasks, setTasks] = React8.useState([]);
+    const [subs, setSubs] = React8.useState([]);
+    const [version, setVersion] = React8.useState(null);
+    const [auth, setAuth] = React8.useState({ loggedIn: false });
+    const [toast, setToast] = React8.useState(null);
+    const [dialog, setDialog] = React8.useState(null);
+    const [subSettingsKey, setSubSettingsKey] = React8.useState(null);
+    const toastTimer = React8.useRef(0);
+    const notify = React8.useCallback((message, kind) => {
+      setToast({ message, kind: kind || "info" });
+      clearTimeout(toastTimer.current);
+      toastTimer.current = setTimeout(() => setToast(null), kind === "error" ? 5e3 : 3200);
+    }, []);
+    const reloadSubs = React8.useCallback(async () => {
+      try {
+        const list = await rpc("subs:list");
+        setSubs(Array.isArray(list) ? list : []);
+      } catch (e) {
+        notify(errText(e), "error");
+      }
+    }, [notify]);
+    const refreshAuth = React8.useCallback(async () => {
+      try {
+        const st = await rpc("auth:status");
+        setAuth(st && typeof st === "object" ? st : { loggedIn: false });
+      } catch {
+      }
+    }, []);
+    React8.useEffect(() => {
+      let alive = true;
+      const load = async () => {
+        const [s, t, sb, v] = await Promise.allSettled([
+          rpc("settings:get"),
+          rpc("tasks:list"),
+          rpc("subs:list"),
+          rpc("app:version")
+        ]);
+        if (!alive) return;
+        if (s.status === "fulfilled") setSettings(s.value);
+        if (t.status === "fulfilled") setTasks(Array.isArray(t.value) ? t.value : []);
+        if (sb.status === "fulfilled") setSubs(Array.isArray(sb.value) ? sb.value : []);
+        if (v.status === "fulfilled") setVersion(v.value);
+        if (s.status === "rejected") setBootErr(errText(s.reason));
+        setBooting(false);
+      };
+      load();
+      refreshAuth();
+      const off = subscribeEvents((channel, args) => {
+        if (channel === "tasks") setTasks(Array.isArray(args) ? args : []);
+        else if (channel === "subs") setSubs(Array.isArray(args) ? args : []);
+        else if (channel === "subs:auto") {
+          const found = args && args.found || [];
+          if (found.length) {
+            const n = found.reduce((a, f) => a + (f.fresh && f.fresh.length || 0), 0);
+            notify(`订阅更新：${found.map((f) => f.name).slice(0, 3).join("、")}${found.length > 3 ? " 等" : ""} 共 ${n} 个新视频`);
+          }
+        } else if (channel === "auto:tag" && args) {
+          notify(`一键打标完成：新增标签 ${args.tagged || 0} 个，已有跳过 ${args.already || 0} 个，无法识别 ${args.unrecognized || 0} 个`);
+        }
+      });
+      return () => {
+        alive = false;
+        off();
+        clearTimeout(toastTimer.current);
+      };
+    }, [notify, refreshAuth]);
+    const running = tasks.filter((t) => t.status === "downloading");
+    const queued = tasks.filter((t) => t.status === "queued");
+    const totalSpeed = running.reduce((a, t) => a + (Number(t.speed) || 0), 0);
+    const subSettings = subSettingsKey ? subs.find((s) => s.key === subSettingsKey) || null : null;
+    const filesTick = React8.useMemo(() => tasks.filter((t) => t.status === "done").length, [tasks]);
+    const doneTick = React8.useMemo(() => tasks.filter((t) => t.status === "done" || t.status === "failed" || t.status === "canceled" || t.status === "interrupted").length, [tasks]);
+    return h8(
+      React8.Fragment,
+      null,
+      h8(
+        "div",
+        { className: "dc-top" },
+        h8("span", { className: "dc-logo" }, h8(DreamCatcherIcon, { size: 20 })),
+        h8("span", { className: "dc-title" }, "捕梦网"),
+        version && version.version ? h8("span", { className: "dc-ver" }, `v${version.version}`) : null,
+        h8("span", { className: "dc-top-spacer" }),
+        h8(
+          "span",
+          { className: "dc-state", title: "当前下载状态" },
+          h8("span", { className: `dc-state-dot${running.length || queued.length ? " is-busy" : ""}` }),
+          running.length ? `下载中 ${running.length} 个${queued.length ? ` · 排队 ${queued.length}` : ""}${totalSpeed ? ` · ${fmtSpeed(totalSpeed)}` : ""}` : queued.length ? `排队 ${queued.length} 个` : "空闲"
+        ),
+        h8(
+          "button",
+          { type: "button", className: "dc-badge-btn", onClick: () => setDialog("tasks"), title: "查看下载任务列表" },
+          "任务列表",
+          h8("span", { className: `dc-badge-num${running.length || queued.length ? " is-on" : ""}` }, tasks.length)
+        )
+      ),
+      h8(
+        "div",
+        { className: "dc-nav", role: "tablist" },
+        NAV.map((n) => h8("button", {
+          key: n.id,
+          type: "button",
+          role: "tab",
+          "aria-selected": nav === n.id,
+          className: `dc-nav-btn${nav === n.id ? " is-active" : ""}`,
+          onClick: () => setNav(n.id)
+        }, n.label))
+      ),
+      h8(
+        "div",
+        { className: "dc-content" },
+        booting ? h8("div", { className: "dc-page" }, h8("div", { className: "dc-empty" }, h8(Spinner, { label: "正在连接捕梦网宿主…" }))) : bootErr ? h8(
+          "div",
+          { className: "dc-page" },
+          h8(Notice, { tone: "error" }, `无法连接插件宿主：${bootErr}`),
+          h8("div", { className: "dc-row" }, h8(Btn, { onClick: () => window.location.reload() }, "重新加载"))
+        ) : h8(
+          React8.Fragment,
+          null,
+          nav === "fetch" && h8(FetchPage, { settings, tasks, notify, auth }),
+          nav === "subs" && h8(SubsPage, { subs, settings, notify, auth, reloadSubs, doneTick, tasks, onOpenSettings: (key) => {
+            setSubSettingsKey(key);
+            setDialog("subSettings");
+          } }),
+          nav === "files" && h8(FilesPage, { notify, filesTick }),
+          nav === "settings" && h8(SettingsPage, {
+            settings,
+            version,
+            auth,
+            notify,
+            onSettingsChanged: setSettings,
+            onRefreshAuth: refreshAuth,
+            onRefreshSubs: reloadSubs,
+            onTitleChange: () => {
+            }
+          })
+        )
+      ),
+      toast ? h8("div", { className: `dc-toast${toast.kind === "error" ? " dc-toast-error" : ""}`, role: "status" }, toast.message) : null,
+      dialog === "tasks" && h8(TasksDialog, { tasks, notify, onClose: () => setDialog(null) }),
+      dialog === "subSettings" && subSettings && h8(SubSettingsDialog, {
+        sub: subSettings,
+        notify,
+        onClose: () => setDialog(null),
+        onSaved: () => {
+          reloadSubs();
+        }
+      })
+    );
+  }
+
+  // src/client/styles.js
+  var CSS = `
+.dc-root{--dc-bg:var(--dsw-alias-bg-layer-1,transparent);--dc-bg2:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,#2c2c2e));--dc-border:var(--dsw-alias-border-l2,rgba(128,128,128,.28));--dc-border-soft:var(--dsw-alias-border-l1,rgba(128,128,128,.16));--dc-text:var(--dsw-alias-label-primary,#1f2328);--dc-sub:var(--dsw-alias-label-secondary,#6b7280);--dc-brand:var(--dsw-alias-brand-primary,#4d6bfe);--dc-hover:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));--dc-fill:rgba(128,128,128,.1);--dc-fill2:rgba(128,128,128,.16);--dc-mask:var(--dsw-alias-bg-mask-3,rgba(0,0,0,.45));position:relative;display:flex;flex-direction:column;box-sizing:border-box;height:100%;min-height:0;width:100%;overflow:hidden;color:var(--dc-text);font:inherit;font-size:13.5px;line-height:1.5;background:transparent}
+.dc-root *{box-sizing:border-box}
+.dc-root button{font:inherit;color:inherit}
+.dc-top{flex:none;display:flex;align-items:center;gap:10px;padding:9px 18px;min-height:46px;border-bottom:1px solid var(--dc-border-soft);background:var(--dc-bg)}
+.dc-top .dc-logo{color:var(--dc-brand)}
+.dc-title{font-size:15px;font-weight:700;letter-spacing:.04em}
+.dc-ver{font-size:11px;color:var(--dc-sub);padding:1px 6px;border:1px solid var(--dc-border-soft);border-radius:99px}
+.dc-top-spacer{flex:1 1 auto}
+.dc-state{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dc-sub);white-space:nowrap}
+.dc-state-dot{width:7px;height:7px;border-radius:50%;background:#34c759;display:inline-block}
+.dc-state-dot.is-busy{background:var(--dc-brand);animation:dcpulse 1.2s ease-in-out infinite}
+@keyframes dcpulse{0%,100%{opacity:1}50%{opacity:.35}}
+.dc-badge-btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--dc-border-soft);background:transparent;border-radius:8px;padding:4px 10px;cursor:pointer;font-size:12px;white-space:nowrap}
+.dc-badge-btn:hover{background:var(--dc-hover)}
+.dc-badge-num{min-width:18px;height:18px;line-height:18px;text-align:center;border-radius:99px;background:var(--dc-fill2);font-size:11px;padding:0 4px}
+.dc-badge-num.is-on{background:var(--dc-brand);color:#fff}
+.dc-nav{flex:none;display:flex;gap:2px;padding:0 18px;border-bottom:1px solid var(--dc-border-soft);background:var(--dc-bg)}
+.dc-nav-btn{border:0;background:transparent;padding:9px 14px 8px;font-size:13.5px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;color:var(--dc-sub);white-space:nowrap}
+.dc-nav-btn:hover{color:var(--dc-text)}
+.dc-nav-btn.is-active{color:var(--dc-brand);border-bottom-color:var(--dc-brand);font-weight:600}
+.dc-content{flex:1 1 auto;min-height:0;overflow:auto;padding:16px 18px 48px}
+.dc-page{max-width:980px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.dc-h2{margin:0;font-size:14px;font-weight:700}
+.dc-h3{margin:0;font-size:13.5px;font-weight:600}
+.dc-small{font-size:12px}
+.dc-muted{color:var(--dc-sub)}
+.dc-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dc-nowrap{flex-wrap:nowrap}
+.dc-row-nowrap{display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
+.dc-grow{flex:1 1 auto;min-width:0}
+.dc-col{display:flex;flex-direction:column;gap:8px}
+.dc-card{border:1px solid var(--dc-border-soft);border-radius:10px;padding:12px 14px;background:var(--dc-bg)}
+.dc-card-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.dc-divider{height:1px;background:var(--dc-border-soft);margin:10px 0}
+.dc-input{width:100%;border:1px solid var(--dc-border);border-radius:7px;padding:6px 9px;background:var(--dc-bg);color:var(--dc-text);font:inherit;font-size:13px;outline:none;min-width:0}
+.dc-input::placeholder{color:var(--dc-sub);opacity:.75}
+.dc-input:focus{border-color:var(--dc-brand)}
+.dc-input:disabled{opacity:.55;cursor:not-allowed}
+.dc-select{-webkit-appearance:auto;appearance:auto;cursor:pointer}
+.dc-textarea{resize:vertical;min-height:64px;font-family:var(--dsw-font-mono,ui-monospace,Consolas,monospace);font-size:12px}
+.dc-field{display:flex;flex-direction:column;gap:4px;align-items:stretch;min-width:0}
+.dc-field-label{font-size:12px;color:var(--dc-sub)}
+.dc-field-inline{flex-direction:row;align-items:center;gap:8px}
+.dc-field-inline .dc-field-label{flex:none;min-width:72px}
+.dc-field-ctl{min-width:0}
+.dc-hint{font-size:11.5px;color:var(--dc-sub);line-height:1.45}
+.dc-check{display:inline-flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;user-select:none}
+.dc-check input{margin:0;accent-color:var(--dc-brand)}
+.dc-disabled{opacity:.5;cursor:not-allowed}
+.dc-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--dc-border);background:var(--dc-bg);border-radius:7px;padding:5px 12px;font-size:12.5px;cursor:pointer;white-space:nowrap;line-height:1.5}
+.dc-btn:hover:not(:disabled){background:var(--dc-hover)}
+.dc-btn:disabled{opacity:.5;cursor:not-allowed}
+.dc-btn-primary{background:var(--dc-brand);border-color:var(--dc-brand);color:#fff}
+.dc-btn-primary:hover:not(:disabled){background:var(--dc-brand);opacity:.88}
+.dc-btn-danger{color:#e5484d;border-color:rgba(229,72,77,.5);background:transparent}
+.dc-btn-danger:hover:not(:disabled){background:rgba(229,72,77,.12)}
+.dc-btn-ghost{border-color:transparent;background:transparent;padding:4px 8px}
+.dc-btn-ghost:hover:not(:disabled){background:var(--dc-hover)}
+.dc-btn-sm{padding:2px 9px;font-size:12px;border-radius:6px}
+.dc-seg{display:inline-flex;padding:2px;gap:2px;border-radius:8px;background:var(--dc-fill);align-self:flex-start}
+.dc-seg-sm .dc-seg-btn{padding:2px 9px;font-size:12px}
+.dc-seg-btn{border:0;background:transparent;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:12.5px;color:var(--dc-sub);white-space:nowrap}
+.dc-seg-btn.is-active{background:var(--dc-brand);color:#fff;font-weight:600}
+.dc-seg-count{margin-left:5px;font-size:11px;opacity:.8}
+.dc-tag{display:inline-flex;align-items:center;font-size:11px;line-height:16px;padding:0 6px;border-radius:4px;background:var(--dc-fill2);color:var(--dc-text);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.dc-tag-brand{background:rgba(77,107,254,.16);color:var(--dc-brand)}
+.dc-tag-warn{background:rgba(217,119,6,.16);color:#c2710c}
+.dc-tag-ok{background:rgba(52,199,89,.16);color:#248a3d}
+.dc-tag-danger{background:rgba(229,72,77,.16);color:#d93a41}
+.dc-tag-pink{background:rgba(236,72,153,.15);color:#d63d84}
+.dc-thumb{display:block;object-fit:cover;background:var(--dc-fill);flex:none;border-radius:4px}
+.dc-thumb-empty{display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--dc-sub)}
+.dc-item{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:8px;border:1px solid transparent}
+.dc-item:hover{background:var(--dc-hover)}
+.dc-item + .dc-item{border-top:1px solid var(--dc-border-soft);border-radius:0}
+.dc-item-title{font-weight:500;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.dc-item-sub{font-size:11.5px;color:var(--dc-sub);display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px}
+.dc-empty{padding:22px 12px;text-align:center;color:var(--dc-sub);font-size:12.5px}
+.dc-notice{border:1px solid var(--dc-border-soft);background:var(--dc-fill);border-radius:8px;padding:7px 10px;font-size:12.5px;line-height:1.5}
+.dc-notice-warn{border-color:rgba(217,119,6,.4);background:rgba(217,119,6,.1)}
+.dc-notice-error{border-color:rgba(229,72,77,.45);background:rgba(229,72,77,.1)}
+.dc-notice-ok{border-color:rgba(52,199,89,.4);background:rgba(52,199,89,.1)}
+.dc-spinner-wrap{display:inline-flex;align-items:center;gap:6px;color:var(--dc-sub);font-size:12.5px}
+.dc-spinner{width:13px;height:13px;border:2px solid var(--dc-fill2);border-top-color:var(--dc-brand);border-radius:50%;display:inline-block;animation:dcspin .7s linear infinite;flex:none}
+@keyframes dcspin{to{transform:rotate(360deg)}}
+.dc-progress{height:5px;border-radius:99px;background:var(--dc-fill2);overflow:hidden;width:100%}
+.dc-progress-fill{height:100%;border-radius:99px;background:var(--dc-brand);transition:width .25s linear}
+.dc-progress-done{background:#34c759}
+.dc-progress-fail{background:#e5484d}
+.dc-modal-mask{position:absolute;inset:0;z-index:60;background:var(--dc-mask);display:flex;align-items:center;justify-content:center;padding:20px}
+.dc-modal{width:100%;max-height:100%;display:flex;flex-direction:column;background:var(--dc-bg2);border:1px solid var(--dc-border);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.28);overflow:hidden}
+.dc-modal-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 16px;border-bottom:1px solid var(--dc-border-soft)}
+.dc-modal-title{font-weight:700;font-size:14px}
+.dc-x{border:0;background:transparent;cursor:pointer;font-size:13px;color:var(--dc-sub);padding:2px 6px;border-radius:6px}
+.dc-x:hover{background:var(--dc-hover)}
+.dc-modal-body{flex:1 1 auto;min-height:0;overflow:auto;padding:14px 16px}
+.dc-modal-foot{flex:none;display:flex;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:1px solid var(--dc-border-soft)}
+.dc-toast{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);z-index:80;max-width:82%;background:var(--dc-bg2);border:1px solid var(--dc-border);border-radius:8px;padding:7px 14px;font-size:12.5px;box-shadow:0 6px 22px rgba(0,0,0,.22);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dc-toast-error{border-color:rgba(229,72,77,.55);color:#e5484d}
+.dc-filters{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap}
+.dc-filters .dc-field{width:auto}
+.dc-filters .dc-input{width:120px}
+.dc-tags{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.dc-file-row{display:flex;align-items:center;gap:10px;padding:8px 6px;border-bottom:1px solid var(--dc-border-soft)}
+.dc-file-row:last-child{border-bottom:0}
+.dc-file-name{font-weight:500;word-break:break-all}
+.dc-w-110{width:110px;flex:none}
+.dc-w-90{width:90px;flex:none}
+.dc-w-70{width:70px;flex:none}
+.dc-w-60{width:60px;flex:none}
+.dc-pop{animation:dcpop .14s ease-out}
+@keyframes dcpop{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.dc-gray-bar{height:28px}
+.dc-kv{display:inline-flex;gap:6px;align-items:center;font-size:12px;color:var(--dc-sub)}
+.dc-kv-v{color:var(--dc-text)}
+.dc-scroll-x{overflow-x:auto}
+`;
+
+  // src/client/index.jsx
+  var h9 = React9.createElement;
+  function PanelIcon({ size = 18 }) {
+    return h9(DreamCatcherIcon, { size });
+  }
+  function Panel() {
+    return h9(
+      "div",
+      { className: "dc-root" },
+      h9("style", null, CSS),
+      h9(App)
+    );
+  }
+  var PANEL_ID = "dsh-dreamcatcher";
+  var TITLE = "捕梦网";
+  var inject = ["slots"];
+  function apply(ctx) {
+    ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: PANEL_ID }, Panel));
+    ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
+      name: "sidebar.panellist",
+      id: PANEL_ID,
+      order: 50,
+      label: TITLE
+    }, PanelIcon));
+  }
+  return __toCommonJS(index_exports);
+})();
+
+    return __dshDreamCatcherClient;
   },
 });
+
