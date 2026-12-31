@@ -2275,9 +2275,10 @@ var __dshDreamCatcherClient = (() => {
 
   // src/client/styles.js
   var CSS = `
-.dc-root{--dc-bg:var(--dsw-alias-bg-layer-1,transparent);--dc-bg2:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,#2c2c2e));--dc-border:var(--dsw-alias-border-l2,rgba(128,128,128,.28));--dc-border-soft:var(--dsw-alias-border-l1,rgba(128,128,128,.16));--dc-text:var(--dsw-alias-label-primary,#1f2328);--dc-sub:var(--dsw-alias-label-secondary,#6b7280);--dc-brand:var(--dsw-alias-brand-primary,#4d6bfe);--dc-hover:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));--dc-fill:rgba(128,128,128,.1);--dc-fill2:rgba(128,128,128,.16);--dc-mask:var(--dsw-alias-bg-mask-3,rgba(0,0,0,.45));position:relative;display:flex;flex-direction:column;box-sizing:border-box;height:100%;min-height:0;width:100%;overflow:hidden;color:var(--dc-text);font:inherit;font-size:13.5px;line-height:1.5;background:transparent}
+.dc-root{--dc-bg:var(--dsw-alias-bg-layer-1,transparent);--dc-bg2:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,#2c2c2e));--dc-border:var(--dsw-alias-border-l2,rgba(128,128,128,.28));--dc-border-soft:var(--dsw-alias-border-l1,rgba(128,128,128,.16));--dc-text:var(--dsw-alias-label-primary,#1f2328);--dc-sub:var(--dsw-alias-label-secondary,#6b7280);--dc-brand:var(--dsw-alias-brand-primary,#4d6bfe);--dc-hover:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));--dc-fill:rgba(128,128,128,.1);--dc-fill2:rgba(128,128,128,.16);--dc-mask:var(--dsw-alias-bg-mask-3,rgba(0,0,0,.45));--dc-on-brand:#fff;position:relative;display:flex;flex-direction:column;box-sizing:border-box;height:100%;min-height:0;width:100%;overflow:hidden;color:var(--dc-text);font:inherit;font-size:13.5px;line-height:1.5;background:transparent}
 .dc-root *{box-sizing:border-box}
-.dc-root button{font:inherit;color:inherit}
+.dc-root :where(button){font:inherit;color:var(--dc-text)}
+body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#111214}
 .dc-top{flex:none;display:flex;align-items:center;gap:10px;padding:9px 18px;min-height:46px;border-bottom:1px solid var(--dc-border-soft);background:var(--dc-bg)}
 .dc-top .dc-logo{color:var(--dc-brand)}
 .dc-title{font-size:15px;font-weight:700;letter-spacing:.04em}
@@ -2290,7 +2291,7 @@ var __dshDreamCatcherClient = (() => {
 .dc-badge-btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--dc-border-soft);background:transparent;border-radius:8px;padding:4px 10px;cursor:pointer;font-size:12px;white-space:nowrap}
 .dc-badge-btn:hover{background:var(--dc-hover)}
 .dc-badge-num{min-width:18px;height:18px;line-height:18px;text-align:center;border-radius:99px;background:var(--dc-fill2);font-size:11px;padding:0 4px}
-.dc-badge-num.is-on{background:var(--dc-brand);color:#fff}
+.dc-badge-num.is-on{background:var(--dc-brand);color:var(--dc-on-brand)}
 .dc-nav{flex:none;display:flex;gap:2px;padding:0 18px;border-bottom:1px solid var(--dc-border-soft);background:var(--dc-bg)}
 .dc-nav-btn{border:0;background:transparent;padding:9px 14px 8px;font-size:13.5px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;color:var(--dc-sub);white-space:nowrap}
 .dc-nav-btn:hover{color:var(--dc-text)}
@@ -2324,10 +2325,10 @@ var __dshDreamCatcherClient = (() => {
 .dc-check{display:inline-flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;user-select:none}
 .dc-check input{margin:0;accent-color:var(--dc-brand)}
 .dc-disabled{opacity:.5;cursor:not-allowed}
-.dc-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--dc-border);background:var(--dc-bg);border-radius:7px;padding:5px 12px;font-size:12.5px;cursor:pointer;white-space:nowrap;line-height:1.5}
+.dc-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--dc-border);background:var(--dc-bg);border-radius:7px;padding:5px 12px;font-size:12.5px;cursor:pointer;white-space:nowrap;line-height:1.5;color:var(--dc-text)}
 .dc-btn:hover:not(:disabled){background:var(--dc-hover)}
 .dc-btn:disabled{opacity:.5;cursor:not-allowed}
-.dc-btn-primary{background:var(--dc-brand);border-color:var(--dc-brand);color:#fff}
+.dc-btn-primary{background:var(--dc-brand);border-color:var(--dc-brand);color:var(--dc-on-brand)}
 .dc-btn-primary:hover:not(:disabled){background:var(--dc-brand);opacity:.88}
 .dc-btn-danger{color:#e5484d;border-color:rgba(229,72,77,.5);background:transparent}
 .dc-btn-danger:hover:not(:disabled){background:rgba(229,72,77,.12)}
@@ -2337,7 +2338,7 @@ var __dshDreamCatcherClient = (() => {
 .dc-seg{display:inline-flex;padding:2px;gap:2px;border-radius:8px;background:var(--dc-fill);align-self:flex-start}
 .dc-seg-sm .dc-seg-btn{padding:2px 9px;font-size:12px}
 .dc-seg-btn{border:0;background:transparent;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:12.5px;color:var(--dc-sub);white-space:nowrap}
-.dc-seg-btn.is-active{background:var(--dc-brand);color:#fff;font-weight:600}
+.dc-seg-btn.is-active{background:var(--dc-brand);color:var(--dc-on-brand);font-weight:600}
 .dc-seg-count{margin-left:5px;font-size:11px;opacity:.8}
 .dc-tag{display:inline-flex;align-items:center;font-size:11px;line-height:16px;padding:0 6px;border-radius:4px;background:var(--dc-fill2);color:var(--dc-text);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .dc-tag-brand{background:rgba(77,107,254,.16);color:var(--dc-brand)}

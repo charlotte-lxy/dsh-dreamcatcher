@@ -180,6 +180,9 @@ dsh-dreamcatcher/
 ### 9.5 修复与变更（0.2.1，2027-01-01）
 - **扫码登录弹窗不显示二维码**：宿主 `auth:qrStart` 返回 `{ key, url, svg }`（`svg` 为二维码 SVG 字符串），而客户端 `toQrImage` 只识别 `png/image/dataUrl/qrDataUrl`，导致 `qr.image` 为空并显示「未能获取二维码图片」。修复：客户端新增 `svg` → `data:image/svg+xml;charset=utf-8,<encoded>` 的转换并优先使用；宿主同时返回 `dataUrl`（`createDataURL` 生成的 GIF data URL）作为备用字段。`qrPoll` 成功时返回 `status: 'confirmed'`，客户端已有对应判定，无需改动。
 
+### 9.6 修复与变更（0.2.2，2027-01-01）
+- **亮色背景上的按钮文字对比度**：DSH 主题的 `--dsw-alias-brand-primary` 在浅色主题下是深色（`bluish-1000`）、深色主题下是亮色（`bluish-50`），且 `src/client/styles.js` 的 `.dc-root button { color: inherit }` 特异性高于 `.dc-btn-primary`，把主按钮文字覆盖为继承色，导致深色主题亮底亮字。修复：新增 `--dc-on-brand`（浅色主题 `#fff`，`body[data-ds-dark-theme]`/`[data-ds-dark-theme]` 下 `#111214`）；把按钮默认规则改为低特异性 `:where(button)`；`.dc-btn` 显式使用 `--dc-text`；`.dc-btn-primary`、`.dc-badge-num.is-on`、`.dc-seg-btn.is-active` 统一改用 `--dc-on-brand`。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。

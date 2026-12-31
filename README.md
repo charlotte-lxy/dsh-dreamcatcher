@@ -91,6 +91,8 @@ npm run test:host    # 宿主侧自检（不联网）
 
 0.2.1 修复扫码登录弹窗显示「未能获取二维码图片」的问题：宿主 `auth:qrStart` 返回的 `svg` 字段现在由客户端转换为可渲染的 SVG data URL（宿主同时补充 `dataUrl` 备用字段）。
 
+0.2.2 修复深色主题下「背景为亮色的按钮文字也是亮色」看不清的问题：新增 `--dc-on-brand` 变量，浅色主题（品牌色为深色）下用白字、深色主题（品牌色为亮色）下改用深色字；同时修正 `.dc-root button { color: inherit }` 覆盖具体按钮类颜色的问题，主按钮、激活态分段按钮和数字角标统一使用该变量。
+
 ## 上架 dsh-market 准备
 
 dsh-market 的插件列表来自精选仓库 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)：向它提交 PR，在 `data/plugins/` 新增一个 YAML 条目，合并后 dsh-market 通常会在一天内收录，之后就能在市场里搜到并一键安装。
