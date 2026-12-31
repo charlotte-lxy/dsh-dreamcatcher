@@ -1,6 +1,6 @@
 # 捕梦网
 
-![DSH 左侧边栏中的“捕梦网”条目与占位面板](preview.png)
+> 界面预览待真机验证后补充。
 
 捕梦网（Dream Catcher）是一个轻量的 DeepSeek Harness（DSH）渲染器插件，在左侧边栏加一个入口，并打开一个安静的空面板。
 
@@ -12,7 +12,7 @@
 
 ## 兼容性
 
-面向 DSH 0.3 系列客户端（在 0.3.0-rc.3 上验证）。使用宿主提供的根作用域 `main` 与 `sidebar.panellist` 插槽，并通过 `dsh.client.inject` 声明对 `@deepseek-ai/dsh-client-ui-layout`、`@deepseek-ai/dsh-client-ui-sidebar` 的依赖；这些客户端能力随官方 DSH 桌面端 / Web 端一起提供。
+面向 DSH 0.3 系列客户端（开发环境为 0.3.0-rc.3）。使用宿主提供的根作用域 `main` 与 `sidebar.panellist` 插槽，并通过 `dsh.client.inject` 声明对 `@deepseek-ai/dsh-client-ui-layout`、`@deepseek-ai/dsh-client-ui-sidebar` 的依赖；这些客户端能力随官方 DSH 桌面端 / Web 端一起提供。
 
 ## 安装
 
@@ -36,4 +36,4 @@ dsh plugin --profile desktop add https://github.com/charlotte-lxy/dsh-dreamcatch
 
 ## 上架准备
 
-面向 dsh-market 的上架条目见仓库的 `market/charlotte-lxy__dsh-dreamcatcher.yml`（dsh-market 收录来自 awesome-dsh-plugin 仓库的 `data/plugins/` YAML）。详情页截图、180px 图标与 `screenshots.json` 已随仓库提供。当前版本为占位版，上架后可在插件市场搜到并直接安装。
+面向 dsh-market 的上架条目见仓库的 `market/charlotte-lxy__dsh-dreamcatcher.yml`（dsh-market 收录来自 awesome-dsh-plugin 仓库的 `data/plugins/` YAML）。180px 图标已随仓库提供；详情页截图与 `screenshots.json` 待真机验证后补充。当前版本为占位版，条目合并进 awesome-dsh-plugin 后可在插件市场搜到并直接安装。

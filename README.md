@@ -2,12 +2,12 @@
 
 为 DeepSeek Harness（DSH）左侧边栏添加一个名为“捕梦网”的条目；点击后打开同名分页，分页中央只显示“捕梦网”字样。当前为占位版本，不做其他功能。
 
-![捕梦网面板与侧边栏条目](docs/preview.png)
+> 界面预览待真机验证后补充。
 
 ## 功能
 
 - **左侧边栏条目**：文字为“捕梦网”，配自绘线描捕梦网图标，跟随宿主主题、折叠态与选中态。
-- **占位面板**：点击条目切换到 `dreamcatcher` 分页，只渲染标题“捕梦网”。
+- **占位面板**：点击条目切换到 `dsh-dreamcatcher` 分页，只渲染标题“捕梦网”。
 - **无额外行为**：无网络请求、无数据读写、无第三方运行时依赖、无需构建步骤。
 
 ## 安装
@@ -36,7 +36,7 @@ dsh plugin --profile desktop add https://github.com/charlotte-lxy/dsh-dreamcatch
 
 ## 兼容性
 
-- 面向 DSH 0.3 系列客户端，已在 DSH 0.3.0-rc.3 上验证。
+- 面向 DSH 0.3 系列客户端；开发环境为 DSH 0.3.0-rc.3。当前已完成宿主侧加载（无报错）与无浏览器自检，渲染器中的界面尚待实机验证。
 - 使用宿主提供的根作用域 `main`（keyed）与 `sidebar.panellist`（list）插槽；客户端模块声明 `dsh.client.inject` 注入 `@deepseek-ai/dsh-client-ui-layout` 与 `@deepseek-ai/dsh-client-ui-sidebar`。
 - 不依赖任何第三方运行时包，也没有构建步骤。
 
@@ -50,9 +50,8 @@ dsh plugin --profile desktop add https://github.com/charlotte-lxy/dsh-dreamcatch
 | `client.js` | 侧边栏条目与面板注册（`window.__ModuleLoader__.load`） |
 | `locale/zh.json`、`locale/en.json` | 中文 / 英文插件元数据 |
 | `icon.svg`、`assets/icon-180.png` | 插件图标（矢量版 / 供市场卡片使用的 180px 位图） |
-| `docs/DETAIL.md`、`docs/preview.png` | 插件详情文档与界面预览 |
+| `docs/DETAIL.md` | 插件详情文档 |
 | `market/charlotte-lxy__dsh-dreamcatcher.yml` | 可直接提交到 awesome-dsh-plugin 的上架条目 |
-| `screenshots.json` | 市场截图清单（1 张） |
 | `scripts/self-test.mjs` | 无浏览器环境下的清单 / 槽位注册自检 |
 | `scripts/build_icon.py` | 用 Pillow 重建位图图标的脚本（依赖 Pillow） |
 
@@ -65,7 +64,7 @@ dsh-market 的插件列表来自精选仓库 [awesome-dsh-plugin](https://github
 - 条目文件：`market/charlotte-lxy__dsh-dreamcatcher.yml`，提交时原样放到 awesome-dsh-plugin 的 `data/plugins/charlotte-lxy__dsh-dreamcatcher.yml`。
 - `category: ui`；`description.en` / `description.zh` 各一句、无营销用语；`icon` 指向本仓库 `assets/icon-180.png`（GitHub 托管的位图）。
 - `package.json` 已声明 `dsh.bundle.patch`（上架硬性要求），仓库包含真实可用的插件代码。
-- 已准备好 `screenshots.json` 与 UI 预览图，市场可直接展示。
+- 界面预览图与 `screenshots.json` 尚未提供，待真机验证后补充。
 
 提交 PR 的步骤（以 GitHub CLI 为例）：
 
@@ -81,7 +80,7 @@ git push -u origin add-dsh-dreamcatcher
 gh pr create --title "Add dsh-dreamcatcher" --body "Adds a placeholder sidebar entry and panel for DeepSeek Harness."
 ```
 
-对照 awesome-dsh-plugin 的 `contributing.md`：一个 PR 只加一个条目文件；不要手改生成的 README；不要写 `npm` 字段；仓库需设置 GitHub topic `dsh-plugin`，并在创建满一天后接受检查。本仓库已设置 topic `dsh-plugin`。
+对照 awesome-dsh-plugin 的 `contributing.md`：一个 PR 只加一个条目文件；不要手改生成的 README；不要写 `npm` 字段；仓库需设置 GitHub topic `dsh-plugin`，并在创建满一天后接受检查。本仓库尚未推送到 GitHub，topic `dsh-plugin` 需在推送后设置。
 
 ## 开发与验证
 
@@ -90,7 +89,7 @@ node --check client.js
 node scripts/self-test.mjs
 ```
 
-`scripts/self-test.mjs` 会校验清单、导出路径、补丁、语言元数据，以及 `client.js` 在不依赖浏览器时注册的插槽（`main` key `dreamcatcher` 与 `sidebar.panellist` id `dreamcatcher`、label `捕梦网`）和组件渲染出的唯一文本“捕梦网”。
+`scripts/self-test.mjs` 会校验清单、导出路径、补丁、语言元数据，以及 `client.js` 在不依赖浏览器时注册的插槽（`main` key `dsh-dreamcatcher` 与 `sidebar.panellist` id `dsh-dreamcatcher`、label `捕梦网`）和组件渲染出的唯一文本“捕梦网”。
 
 ## 许可证
 

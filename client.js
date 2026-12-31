@@ -11,7 +11,9 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const h = React.createElement;
 
-    const PANEL_ID = 'dreamcatcher';
+    // Prefixed with the package name so it never collides with the key an
+    // unrelated "dreamcatcher-dsh" plugin uses for its own main entry.
+    const PANEL_ID = 'dsh-dreamcatcher';
     const TITLE = '捕梦网';
 
     function DreamCatcherIcon({ size = 18 }) {
