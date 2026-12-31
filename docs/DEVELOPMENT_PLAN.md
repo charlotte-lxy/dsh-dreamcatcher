@@ -192,6 +192,12 @@ dsh-dreamcatcher/
 - **搜索记录**：新增宿主模块 `src/host/searchHistory.js`（`search-history.json`，各类型最多 30 条、去重、按时间倒序），在 `src/host/app.js` 注册 `history:list` / `history:add` / `history:remove` 三个频道；`src/client/pages/FetchPage.jsx` 在单资源与 UP 主输入卡片下方渲染 `SearchHistory` 列表（各带标题「单资源搜索记录」/「UP 主搜索记录」），发起解析/获取视频列表时自动记录，点击条目回填输入框，右侧「删除」按钮单独删除；`src/client/styles.js` 增加 `.dc-history-*` 样式（使用主题 token，深浅色自适应）。
 - 宿主自测 `src/host/selftest.mjs` 增加 history 断言（分类、去重、有序、删除、非法类型与空内容校验）。
 
+### 9.9 缺陷修复（0.2.5，2027-01-01）
+- **订阅 / UP 主列表返回 `B 站接口返回 -403：访问权限不足`**：根因是 `src/host/bilibili.js` 的 `mixinKey()` 把 `img_url` 与 `sub_url` 拼接成一个字符串后只取最后一段路径，得到 32 位 `subKey` 并直接当作 WBI mixin key（未做 `MIXIN_TABLE` 重排），导致 `w_rid` 签名错误，B 站 `x/space/wbi/arc/search` 返回 -403（并非充电权限问题；各 UP 主、直连与代理均复现，card/nav 接口正常）。
+- 修复：`mixinKey()` 分别取两个 URL 的文件名（不含扩展名）拼成 64 位 `raw`，再按 `MIXIN_TABLE` 重排取前 32 位；长度不足时抛出「B 站签名数据异常，请稍后重试」（与上游 `D:\Dreamcatcher\main\bilibili.js` 一致）。
+- 验证：标准测试向量 `7cd084941338484aae1ad9425b84077c` + `4932caff0ff746eab6f01bf08b70ac45` → `ea1db124af3c7062474693fa704f4ff8`；本机登录态对 UP 主 `3493282111818202`：`up:list` 返回 58 个视频（充电 45、普通 13，作者「陈玺颜」），`subs:preview` 返回 `bilibili:up:3493282111818202`（total 58、已下载 19、待下载 39）。`src/host/selftest.mjs` 增加 WBI mixinKey 回归断言。
+- 版本：`package.json` 0.2.5；`node scripts/self-test.mjs`、`node src/host/selftest.mjs` 全部通过。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。

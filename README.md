@@ -97,6 +97,8 @@ npm run test:host    # 宿主侧自检（不联网）
 
 0.2.4 新增搜索记录：单资源与 UP 主两个输入区下方分别展示各自最近的搜索记录（各最多 30 条，自动去重，保存在本机数据目录 `data/search-history.json`），点击记录可重新填入输入框，每条右侧带「删除」按钮可单独删除。
 
+0.2.5 修复 B 站订阅报「B 站接口返回 -403：访问权限不足」的问题：原 WBI 签名密钥计算只取了 subKey、未按标准表重排，导致 `x/space/wbi/arc/search` 验签失败；现已修正 `mixinKey`，UP 主订阅与视频列表恢复正常（与是否充电无关）。
+
 ## 上架 dsh-market 准备
 
 dsh-market 的插件列表来自精选仓库 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)：向它提交 PR，在 `data/plugins/` 新增一个 YAML 条目，合并后 dsh-market 通常会在一天内收录，之后就能在市场里搜到并一键安装。

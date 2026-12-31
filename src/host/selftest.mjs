@@ -22,6 +22,7 @@ const { getApp, releaseApp, detectSite, compareVersions } = await import('./app.
 const { ensureDirs } = await import('./store.js')
 const { readCookieJar } = await import('./auth.js')
 const { loadSubscriptions, saveSubscriptions } = await import('./subscriptions.js')
+const { mixinKey } = await import('./bilibili.js')
 const plugin = await import('../../index.js')
 
 let server = null
@@ -60,6 +61,15 @@ try {
   assert.equal(typeof r.result.engines.ytdlpPath, 'string')
   assert.equal(typeof r.result.engines.ffmpegPath, 'string')
   ok('app:version 返回 version/dataDir/downloadDir/engines')
+
+  // 3.1 WBI 签名密钥（回归 0.2.4 订阅 -403）：
+  // 之前 img_url 与 sub_url 直接拼接后只取末段 32 位 subKey 当密钥（未重排），导致签名无效
+  assert.equal(
+    mixinKey('https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png', 'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png'),
+    'ea1db124af3c7062474693fa704f4ff8',
+  )
+  assert.throws(() => mixinKey('https://i0.hdslb.com/bfs/wbi/short.png', ''), /签名数据异常/)
+  ok('WBI mixinKey：标准测试向量一致，密钥数据不足时明确报错')
 
   // 3.5 搜索记录：single/up 分类保存、去重、删除与非法类型校验
   r = await app.rpc({ channel: 'history:list' })

@@ -62,11 +62,9 @@ export function thumbUrl(pic) {
 }
 
 export function mixinKey(imgUrl, subUrl) {
-  const s = String(imgUrl || '')
-  const t = String(subUrl || '')
-  const url = s && t ? s + t : s || t
-  const raw = url.split('/').pop().split('\\').pop().split('.').shift() || ''
-  if (raw.length < 64) return raw
+  const key = (u) => String(u || '').slice(String(u || '').lastIndexOf('/') + 1).split('.')[0]
+  const raw = key(imgUrl) + key(subUrl)
+  if (raw.length < 64) throw new Error('B 站签名数据异常，请稍后重试')
   return MIXIN_TABLE.map((i) => raw[i] || '').join('').slice(0, 32)
 }
 
