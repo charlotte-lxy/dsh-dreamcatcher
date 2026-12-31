@@ -36,7 +36,7 @@ dsh plugin --profile desktop add https://github.com/charlotte-lxy/dsh-dreamcatch
 
 ## 兼容性
 
-- 面向 DSH 0.3 系列客户端；开发环境为 DSH 0.3.0-rc.3。当前已完成宿主侧加载（无报错）与无浏览器自检，渲染器中的界面尚待实机验证。
+- 面向 DSH 0.3 系列客户端；开发环境为 DSH 0.3.0-rc.3。已在本机 DSH 中用 GitHub 链接完成安装与启用（profile 依赖记录为 `github:charlotte-lxy/dsh-dreamcatcher`），宿主侧加载无报错、无浏览器自检通过；渲染器中的实际界面呈现与点击切换尚未经过截图验证，请在安装后刷新窗口查看。
 - 使用宿主提供的根作用域 `main`（keyed）与 `sidebar.panellist`（list）插槽；客户端模块声明 `dsh.client.inject` 注入 `@deepseek-ai/dsh-client-ui-layout` 与 `@deepseek-ai/dsh-client-ui-sidebar`。
 - 不依赖任何第三方运行时包，也没有构建步骤。
 
@@ -90,6 +90,8 @@ node scripts/self-test.mjs
 ```
 
 `scripts/self-test.mjs` 会校验清单、导出路径、补丁、语言元数据，以及 `client.js` 在不依赖浏览器时注册的插槽（`main` key `dsh-dreamcatcher` 与 `sidebar.panellist` id `dsh-dreamcatcher`、label `捕梦网`）和组件渲染出的唯一文本“捕梦网”。
+
+开发机验证记录（DSH 0.3.0-rc.3）：先用本地路径安装，确认宿主启用无报错；随后移除本地安装，改用 `https://github.com/charlotte-lxy/dsh-dreamcatcher` 安装。安装器返回启用成功，profile 的依赖记录为 `github:charlotte-lxy/dsh-dreamcatcher`，宿主日志中该插件启用为 applied 且无新的错误。自动截图验证因窗口捕获限制未能完成，界面外观以实际打开结果为准。
 
 ## 许可证
 

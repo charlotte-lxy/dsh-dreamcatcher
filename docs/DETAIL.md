@@ -14,6 +14,10 @@
 
 面向 DSH 0.3 系列客户端（开发环境为 0.3.0-rc.3）。使用宿主提供的根作用域 `main` 与 `sidebar.panellist` 插槽，并通过 `dsh.client.inject` 声明对 `@deepseek-ai/dsh-client-ui-layout`、`@deepseek-ai/dsh-client-ui-sidebar` 的依赖；这些客户端能力随官方 DSH 桌面端 / Web 端一起提供。
 
+## 验证状态
+
+已在 DSH 0.3.0-rc.3 中以 GitHub 链接完成安装与启用（依赖记录为 `github:charlotte-lxy/dsh-dreamcatcher`），宿主加载与无浏览器自检通过；渲染器中的实际界面与点击切换尚未经过截图验证。
+
 ## 安装
 
 在 DSH 中打开「插件」→「添加插件」，粘贴 GitHub 仓库链接并安装启用：
@@ -36,4 +40,4 @@ dsh plugin --profile desktop add https://github.com/charlotte-lxy/dsh-dreamcatch
 
 ## 上架准备
 
-面向 dsh-market 的上架条目见仓库的 `market/charlotte-lxy__dsh-dreamcatcher.yml`（dsh-market 收录来自 awesome-dsh-plugin 仓库的 `data/plugins/` YAML）。180px 图标已随仓库提供；详情页截图与 `screenshots.json` 待真机验证后补充。当前版本为占位版，条目合并进 awesome-dsh-plugin 后可在插件市场搜到并直接安装。
+面向 dsh-market 的上架条目见仓库的 `market/charlotte-lxy__dsh-dreamcatcher.yml`（dsh-market 收录来自 awesome-dsh-plugin 仓库的 `data/plugins/` YAML）。180px 图标已随仓库提供；详情页截图与 `screenshots.json` 待界面截图验证后补充。当前版本为占位版，条目合并进 awesome-dsh-plugin 后可在插件市场搜到并直接安装。
