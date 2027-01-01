@@ -1,10 +1,12 @@
 // dsh-dreamcatcher 宿主入口：注册 RPC 与 SSE 路由
 import { getApp, releaseApp } from './src/host/app.js'
+import * as ug from './src/host/ugreen.js'
 
 export const inject = ['webServer']
 
 export const RPC_PATH = '/api/dsh-dreamcatcher/rpc'
 export const EVENTS_PATH = '/api/dsh-dreamcatcher/events'
+export const STREAM_PATH = '/api/dsh-dreamcatcher/stream'
 
 let activeRefs = 0
 
@@ -137,6 +139,7 @@ export function apply(ctx) {
   try {
     disposers.push(webServer.register({ kind: 'exact', path: RPC_PATH, handler: createRpcHandler(app) }))
     disposers.push(webServer.register({ kind: 'exact', path: EVENTS_PATH, handler: createEventsHandler(app) }))
+    disposers.push(webServer.register({ kind: 'exact', path: STREAM_PATH, handler: createStreamHandler(app) }))
   } catch (err) {
     cleanup()
     throw err
@@ -145,6 +148,77 @@ export function apply(ctx) {
     ctx.effect(() => cleanup)
   }
   return { dispose: cleanup }
+}
+
+// 绿联云视频流：把 NAS 上的文件通过 GET /stream?path=... 转发给浏览器 <video>，支持 Range。
+export function createStreamHandler(app) {
+  return async function streamHandler(req, res) {
+    const method = String((req && req.method) || 'GET').toUpperCase()
+    if (method !== 'GET' && method !== 'HEAD') {
+      sendJson(res, 405, { ok: false, error: { message: '仅支持 GET 或 HEAD 请求' } }, { Allow: 'GET, HEAD' })
+      return
+    }
+    let file = ''
+    try {
+      const u = new URL(String(req.url || ''), 'http://localhost')
+      file = u.searchParams.get('path') || ''
+    } catch {
+      sendJson(res, 400, { ok: false, error: { message: '请求地址无效' } })
+      return
+    }
+    if (!file) {
+      sendJson(res, 400, { ok: false, error: { message: '缺少 path 参数' } })
+      return
+    }
+    let up
+    try {
+      up = await ug.openFileStream(app.paths, file, {
+        method,
+        range: req.headers && req.headers.range,
+      })
+    } catch (err) {
+      const message = err && err.message ? String(err.message) : '读取云端文件失败'
+      const status = /没有填写绿联云账号|登录已失效|还没有填写/.test(message) ? 401 : 502
+      sendJson(res, status, { ok: false, error: { message } })
+      return
+    }
+    const stream = up.stream
+    try {
+      const headers = {}
+      for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
+        if (up.headers && up.headers[k] !== undefined) headers[k] = up.headers[k]
+      }
+      if (!headers['content-type']) headers['content-type'] = 'application/octet-stream'
+      if (!headers['accept-ranges']) headers['accept-ranges'] = 'bytes'
+      headers['cache-control'] = 'no-store'
+      let status = up.status
+      if (method === 'HEAD' && !(req.headers && req.headers.range)) {
+        // 上游用 GET + Range 0-0 探测；无 Range 的 HEAD 应返回 200 与完整文件长度
+        const m = /\/(\d+)\s*$/.exec(String((up.headers && up.headers['content-range']) || ''))
+        if (m) {
+          status = 200
+          headers['content-length'] = m[1]
+          delete headers['content-range']
+        }
+      }
+      res.writeHead(status, headers)
+      if (method === 'HEAD') {
+        try { stream.destroy() } catch { /* ignore */ }
+        res.end()
+        return
+      }
+      res.on('close', () => {
+        try { if (!stream.destroyed) stream.destroy() } catch { /* ignore */ }
+      })
+      stream.on('error', () => {
+        try { res.destroy() } catch { /* ignore */ }
+      })
+      stream.pipe(res)
+    } catch {
+      try { stream.destroy() } catch { /* ignore */ }
+      try { if (!res.headersSent) sendJson(res, 502, { ok: false, error: { message: '视频流出错' } }); else res.destroy() } catch { /* ignore */ }
+    }
+  }
 }
 
 export default { inject, apply }

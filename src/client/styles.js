@@ -128,4 +128,8 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-history-link:hover .dc-history-title{color:var(--dc-brand)}
 .dc-history-sub{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:11.5px;color:var(--dc-sub)}
 .dc-history-bv{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--dc-sub)}
+.dc-cloud-entry{display:flex;align-items:center;gap:10px;width:100%;text-align:left;cursor:pointer;border:0;background:transparent;color:var(--dc-text);padding:8px 10px;border-radius:6px;font:inherit;font-size:13px}
+.dc-cloud-entry:hover{background:var(--dc-hover)}
+.dc-cloud-entry + .dc-cloud-entry{border-top:1px solid var(--dc-border-soft)}
+.dc-cloud-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 `

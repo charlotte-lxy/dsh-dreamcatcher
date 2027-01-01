@@ -507,3 +507,90 @@ export async function uploadFile(paths, localPath, destDir, onProgress) {
   }
   return sent
 }
+
+/* ---------------- 视频流 ---------------- */
+
+function openHttpsStream(urlStr, { method = 'GET', headers = {}, timeout = 120000 } = {}) {
+  return new Promise((resolve, reject) => {
+    let u
+    try {
+      u = new URL(urlStr)
+    } catch {
+      return reject(new Error('地址格式不对：' + urlStr))
+    }
+    const req = https.request(
+      {
+        hostname: hostOf(u),
+        port: u.port || 443,
+        path: u.pathname + u.search,
+        method,
+        headers,
+        timeout,
+        agent: new https.Agent({ rejectUnauthorized: !isIpHost(u.hostname), keepAlive: false }),
+      },
+      (res) => resolve({ req, res })
+    )
+    req.on('timeout', () => req.destroy(new Error('连接超时，检查地址和网络')))
+    req.on('error', (err) => reject(new Error(netErrText(err))))
+    req.end()
+  })
+}
+
+// 打开绿联云文件的下载流（支持 Range）。返回 { status, headers, stream }，stream 为尚未消费的上游响应对象，
+// 调用方负责把 stream 通过 pipe 转发给 HTTP 响应，并在客户端断开时销毁它。
+// token 过期（业务码 1010/1114）时清空本地会话并重试一次。
+export async function openFileStream(paths, remotePath, { method = 'GET', range, retry = true } = {}) {
+  const p = String(remotePath || '').trim()
+  if (!p.startsWith('/')) throw new Error('文件路径无效')
+  if (p === '/volume1' || p.endsWith('/')) throw new Error('只能选择具体文件，不能选择目录')
+  const baseName = p.slice(p.lastIndexOf('/') + 1)
+  if (!baseName || !/\.(mp4|m4v|mov|webm|mkv|avi|ts|flv|mp3|m4a|flac|wav|aac|ogg|opus)$/i.test(baseName)) {
+    throw new Error('只能选择具体的视频或音频文件')
+  }
+  const cfg = getConfig(paths)
+  const base = baseUrl(cfg)
+  const token = await ensureToken(paths, cfg)
+  const u = new URL(base + '/ugreen/v1/filemgr/downloadFile')
+  u.searchParams.set('paths', p)
+  u.searchParams.set('token', token)
+  const upMethod = method === 'HEAD' ? 'GET' : method
+  const upRange = method === 'HEAD' ? (range || 'bytes=0-0') : range
+  const headers = { 'Accept-Encoding': 'identity' }
+  if (upRange) headers.Range = String(upRange)
+  const { res } = await openHttpsStream(u.toString(), { method: upMethod, headers })
+  const status = res.statusCode || 0
+  const ct = String(res.headers['content-type'] || '')
+  const okStatus = status === 200 || status === 206 || status === 416
+  const ok = okStatus && !/application\/json|application\/zip|text\/html/i.test(ct)
+  if (!ok) {
+    if (!/application\/json/i.test(ct)) {
+      try { res.destroy() } catch { /* ignore */ }
+      const msg = status === 401 || status === 403
+        ? '绿联云登录已失效，请到「设置 → 账号」重新登录'
+        : `读取云端文件失败（HTTP ${status}${ct ? '，' + ct : ''}）`
+      throw new Error(msg)
+    }
+    const chunks = []
+    try {
+      for await (const c of res) chunks.push(Buffer.from(c))
+    } catch {
+      /* 读取错误响应失败时忽略，仅用于拼接提示 */
+    }
+    let json = null
+    try {
+      json = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    } catch {
+      /* 不是 JSON */
+    }
+    const code = json && json.code
+    if (code === 1010 || code === 1114) {
+      clearSession(paths)
+      if (retry) return openFileStream(paths, p, { method, range, retry: false })
+    }
+    const msg = (json && (json.msg || json.message)) || (status === 401 || status === 403
+      ? '绿联云登录已失效，请到「设置 → 账号」重新登录'
+      : `读取云端文件失败（HTTP ${status}）`)
+    throw new Error(msg)
+  }
+  return { status, headers: res.headers, stream: res }
+}

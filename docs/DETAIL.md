@@ -2,7 +2,7 @@
 
 把原 Dreamcatcher 桌面软件的常用能力搬进 DeepSeek Harness：在左侧边栏打开「捕梦网」面板，解析并下载视频、管理 UP 主投稿与订阅、查看共享下载队列，并整理带标签的本地媒体库。
 
-> 界面预览待真机截图后补充。当前版本 0.2.7。
+> 界面预览待真机截图后补充。当前版本 0.2.8。
 
 ## 功能
 
@@ -68,6 +68,12 @@ dsh plugin --profile desktop add https://github.com/charlotte-lxy/dsh-dreamcatch
 本插件仅用于个人离线观看与学习。请遵守各视频站点的服务条款与版权法律，不用于绕过付费墙或 DRM。
 
 ## 更新记录
+
+### 0.2.8
+
+- **绿联云视频在线播放**：新增宿主流式路由 `/api/dsh-dreamcatcher/stream`（GET/HEAD，仅转发，透传 Range/206 与完整文件长度），`src/host/ugreen.js` 新增 `openFileStream`（媒体扩展名校验、拒绝目录与非媒体响应、登录失效自动重登重试）；「资源管理」工具栏新增「云视频」入口与 `CloudVideo.jsx` 浏览/播放弹窗，面板内 `<video>` 直接播放 NAS 上的视频。
+- **验证**：`client.js` 150.1kb，bundle 自检与宿主 31 组断言通过；真实 NAS 探针：HEAD 200（`video/mp4`，`content-length: 8753641238`）、`Range: bytes=1000-1999` → 206（`content-range: bytes 1000-1999/8753641238`，1000 字节）、目录请求 502「只能选择具体的视频或音频文件」、不存在文件 502、POST 405。
+- **范围**：仅绿联云；B 站 / YouTube / Hanime 的站内播放暂不实现。
 
 ### 0.2.7
 

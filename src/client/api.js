@@ -2,6 +2,11 @@
 /** 客户端与宿主之间的同源 HTTP 桥：RPC（POST JSON）与事件（SSE）。 */
 export const PREFIX = '/api/dsh-dreamcatcher'
 
+/** 绿联云视频流地址：/stream?path=... 支持 Range，可直接作为 <video src> 使用。 */
+export function streamUrl(path) {
+  return `${PREFIX}/stream?path=${encodeURIComponent(String(path || ''))}`
+}
+
 export async function rpc(channel, args = {}) {
   const res = await fetch(`${PREFIX}/rpc`, {
     method: 'POST',

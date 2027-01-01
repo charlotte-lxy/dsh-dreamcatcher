@@ -210,6 +210,13 @@ dsh-dreamcatcher/
 - **客户端**：`SettingsPage.jsx` 账号管理新增绿联云账号表单（保存并登录、测试连接、退出登录）；`Dialogs.jsx` 的订阅设置弹窗新增云同步配置与目录选择弹窗（`CloudDirPicker`），任务列表新增「上传」页签（实时进度、上传任务、上传历史）；`SubsPage.jsx` 订阅卡片新增云同步状态与「立即同步」；`App.jsx` 接入上传状态与 SSE 事件。
 - **验证**：`node scripts/build-client.mjs`（client.js 144.3kb）、`node --check client.js`、`node scripts/self-test.mjs`（version 0.2.7）、`node src/host/selftest.mjs`（30 组）全部通过；绿联云模块 mock 测试 33 组断言通过；`ugreen.js`/`uploads.js` 的真实 NAS 登录与上传待在用户提供账号后实测。
 
+### 9.12 绿联云视频流（0.2.8，2027-01-01）
+- **需求**：用户要求先只实现绿联云的视频流，B 站等其他网站暂不考虑。
+- **宿主**：`src/host/ugreen.js` 新增 `openFileStream(paths, remotePath, {method, range})`（校验媒体扩展名、拒绝目录/HTML/ZIP 等非媒体响应、`downloadFile` 直连、token 失效自动重登重试一次；HEAD 用上游 `GET + Range: bytes=0-0` 探测，避免上游不支持 HEAD）；`index.js` 注册只读路由 `/api/dsh-dreamcatcher/stream`（GET/HEAD，透传 Range 206 与 HEAD 完整长度；错误状态 400/401/405/502）。
+- **客户端**：`src/client/api.js` 新增 `streamUrl(path)`；新增 `src/client/pages/CloudVideo.jsx`（云视频浏览与播放弹窗，只列视频文件）；`FilesPage.jsx` 工具栏新增「云视频」入口；`styles.js` 补充条目样式。
+- **验证**：`node scripts/build-client.mjs`（client.js 150.1kb）、`node --check client.js`、`node scripts/self-test.mjs`（version 0.2.8）、`node src/host/selftest.mjs`（31 组断言）全部通过；真实 NAS 探针：HEAD → 200（`video/mp4`，`content-length: 8753641238`，`accept-ranges: bytes`）、`Range: bytes=1000-1999` → 206（`content-range: bytes 1000-1999/8753641238`，1000 字节，文件头正确）、目录 `/volume1/影音库` → 502「只能选择具体的视频或音频文件」、不存在文件 → 502、POST → 405。
+- **范围**：仅绿联云；B 站/YouTube/Hanime 的站内播放暂不实现。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。

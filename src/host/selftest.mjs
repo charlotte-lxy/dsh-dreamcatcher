@@ -388,22 +388,24 @@ try {
     },
   }
   plugin.apply(mockCtx)
-  assert.equal(registrations.length, 2)
+  assert.equal(registrations.length, 3)
   const rpcDef = registrations.find((d) => d.path === '/api/dsh-dreamcatcher/rpc')
   const evDef = registrations.find((d) => d.path === '/api/dsh-dreamcatcher/events')
-  assert.ok(rpcDef && evDef)
+  const streamDef = registrations.find((d) => d.path === '/api/dsh-dreamcatcher/stream')
+  assert.ok(rpcDef && evDef && streamDef)
   for (const d of registrations) {
     assert.equal(d.kind, 'exact')
     assert.equal(typeof d.handler, 'function')
   }
   assert.equal(app.rpc({ channel: 'app:version' }) instanceof Promise, true)
   assert.equal(getApp(), app)
-  ok('mock ctx：register 恰好 2 次，含 rpc 与 events，kind=exact，effect 注册 teardown')
+  ok('mock ctx：register 恰好 3 次，含 rpc、events 与 stream，kind=exact，effect 注册 teardown')
 
   server = http.createServer((req, res) => {
     const pathname = (req.url || '').split('?')[0]
     if (pathname === '/api/dsh-dreamcatcher/rpc') return rpcDef.handler(req, res)
     if (pathname === '/api/dsh-dreamcatcher/events') return evDef.handler(req, res)
+    if (pathname === '/api/dsh-dreamcatcher/stream') return streamDef.handler(req, res)
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
     res.end('not found')
   })
@@ -447,6 +449,21 @@ try {
   assert.equal(resp.status, 405)
   await resp.text()
   ok('HTTP GET /rpc：返回 405')
+
+  // 云视频流：缺 path 返回 400；未配置绿联云账号返回 401（不会真的访问 NAS）
+  resp = await fetch(base + '/api/dsh-dreamcatcher/stream')
+  assert.equal(resp.status, 400)
+  json = await resp.json()
+  assert.equal(json.ok, false)
+  assert.ok(/path/.test(json.error.message))
+  resp = await fetch(base + '/api/dsh-dreamcatcher/stream?path=' + encodeURIComponent('/volume1/影音库/示例.mp4'), {
+    headers: { Range: 'bytes=0-99' },
+  })
+  assert.equal(resp.status, 401)
+  json = await resp.json()
+  assert.equal(json.ok, false)
+  assert.ok(/填写绿联云/.test(json.error.message), '实际提示：' + json.error.message)
+  ok('HTTP GET /stream：缺 path 返回 400；未配置绿联云账号返回 401')
 
   // SSE
   ac = new AbortController()

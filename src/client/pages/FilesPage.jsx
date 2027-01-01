@@ -2,6 +2,7 @@
 import * as React from 'react'
 import { rpc, errText, fmtSize, fmtTime } from '../api.js'
 import { Btn, Tag, SegTabs, Empty, Notice, Spinner, Modal } from '../ui.jsx'
+import { CloudVideoDialog } from './CloudVideo.jsx'
 
 const h = React.createElement
 const AUDIO_RE = /\.(mp3|m4a|flac|opus|wav|aac|ogg|wma)$/i
@@ -81,6 +82,7 @@ export function FilesPage({ notify, filesTick }) {
   const [copying, setCopying] = React.useState(false)
   const [removing, setRemoving] = React.useState(null)
   const [deleting, setDeleting] = React.useState(false)
+  const [showCloud, setShowCloud] = React.useState(false)
   const dataRef = React.useRef(null)
   dataRef.current = data
 
@@ -163,6 +165,7 @@ export function FilesPage({ notify, filesTick }) {
         }, root || '—'),
         h(Btn, { size: 'sm', onClick: () => copy(root, '目录'), disabled: !root || copying }, '复制目录'),
         h(Btn, { size: 'sm', onClick: openRoot, disabled: !root }, '打开目录'),
+        h(Btn, { size: 'sm', onClick: () => setShowCloud(true), disabled: !data }, '云视频'),
         h(Btn, { size: 'sm', onClick: tagAll, disabled: tagging || loading }, tagging ? h(Spinner, { label: '打标中' }) : '一键打标'),
         h(Btn, { size: 'sm', onClick: () => load() , disabled: loading }, loading ? '刷新中…' : '刷新')),
       h('div', { className: 'dc-row', style: { marginTop: 10 } },
@@ -193,5 +196,6 @@ export function FilesPage({ notify, filesTick }) {
       h('div', null, '确定删除以下文件吗？'),
       h('div', { className: 'dc-hint', style: { wordBreak: 'break-all' } }, removing.path || removing.name),
       h('div', { className: 'dc-hint' }, '文件会被移动到系统回收站，可稍后恢复。')))
-      : null)
+      : null,
+    showCloud ? h(CloudVideoDialog, { notify, onClose: () => setShowCloud(false) }) : null)
 }
