@@ -65,6 +65,9 @@ export function explainYtDlpError(stderr, fallback) {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
   const errLine = lines.find((l) => /^ERROR:/i.test(l))
   const msg = (errLine || lines[lines.length - 1] || fallback || 'yt-dlp 执行失败').replace(/^ERROR:\s*/i, '')
+  if (/Video unavailable|This video is unavailable|has been removed|account.*terminated|does not exist|no longer available|HTTP Error 404|Not Found|视频不存在|已下架|稿件不可见/i.test(msg)) {
+    return `视频可能已下架或已消失：${msg}`
+  }
   if (/Sign in to confirm|需要登录|login required|Sign in|cookies/i.test(msg) && /bilibili|B站/i.test(msg + ' ' + text + ' ' + fallback)) {
     return `该视频可能需要登录后观看：${msg}。请先在「账号」中扫码登录或导入 Cookie 后重试`
   }

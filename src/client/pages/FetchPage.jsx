@@ -1,6 +1,6 @@
 'use strict'
 import * as React from 'react'
-import { rpc, errText, fmtDuration, fmtPercent, fmtSize, fmtSpeed, fmtEta, fmtTime, STATUS_TEXT, SITE_TEXT } from '../api.js'
+import { rpc, errText, fmtDuration, fmtTime, SITE_TEXT } from '../api.js'
 import { Btn, Checkbox, Notice, SegTabs, Spinner, Tag, Thumb, Empty } from '../ui.jsx'
 
 const h = React.createElement
@@ -10,7 +10,7 @@ function useNotifyErr(notify) {
 }
 
 /** 资源获取：单资源解析下载 + B 站 UP 主视频列表批量下载。 */
-export function FetchPage({ tasks, notify, auth }) {
+export function FetchPage({ notify, auth }) {
   const [mode, setMode] = React.useState('single')
   const [history, setHistory] = React.useState({ single: [], up: [] })
   React.useEffect(() => {
@@ -22,14 +22,21 @@ export function FetchPage({ tasks, notify, auth }) {
     }).catch(() => {})
     return () => { alive = false }
   }, [])
-  const remember = React.useCallback((type, rawUrl) => {
+  const remember = React.useCallback((type, rawUrl, meta) => {
     const url = String(rawUrl || '').trim()
     if (!url) return
+    const extra = meta && typeof meta === 'object' ? meta : {}
     setHistory((prev) => {
-      const list = [{ url, at: Date.now() }, ...(prev[type] || []).filter((it) => it && it.url !== url)].slice(0, 30)
+      const prevList = prev[type] || []
+      const old = prevList.find((it) => it && it.url === url)
+      const merged = { ...(old || {}), ...extra, url, at: Date.now() }
+      // 请求未带结果摘要时保留之前缓存的摘要，避免只刷新排序就把结果清掉
+      if (extra.probe === undefined && old && old.probe) merged.probe = old.probe
+      if (extra.data === undefined && old && old.data) merged.data = old.data
+      const list = [merged, ...prevList.filter((it) => it && it.url !== url)].slice(0, 30)
       return { ...prev, [type]: list }
     })
-    rpc('history:add', { type, url }).catch(() => {})
+    rpc('history:add', { type, url, meta: extra }).catch(() => {})
   }, [])
   const removeHistory = React.useCallback((type, url) => {
     setHistory((prev) => ({ ...prev, [type]: (prev[type] || []).filter((it) => it && it.url !== url) }))
@@ -41,12 +48,12 @@ export function FetchPage({ tasks, notify, auth }) {
       options: [{ value: 'single', label: '单资源' }, { value: 'up', label: 'UP 主资源（B 站）' }],
     }),
     mode === 'single'
-      ? h(SingleResource, { tasks, notify, auth, history: history.single, onRemember: remember, onRemoveHistory: removeHistory })
+      ? h(SingleResource, { notify, auth, history: history.single, onRemember: remember, onRemoveHistory: removeHistory })
       : h(UpResources, { notify, history: history.up, onRemember: remember, onRemoveHistory: removeHistory }),
   )
 }
 
-function SingleResource({ tasks, notify, auth, history, onRemember, onRemoveHistory }) {
+function SingleResource({ notify, auth, history, onRemember, onRemoveHistory }) {
   const fail = useNotifyErr(notify)
   const [url, setUrl] = React.useState('')
   const [probing, setProbing] = React.useState(false)
@@ -56,15 +63,20 @@ function SingleResource({ tasks, notify, auth, history, onRemember, onRemoveHist
   const [maxHeight, setMaxHeight] = React.useState('0')
   const [submitting, setSubmitting] = React.useState(false)
 
-  const doProbe = async () => {
-    const u = url.trim()
+  const doProbe = async (input) => {
+    const u = String(input === undefined ? url : input).trim()
     if (!u || probing) return
     setProbing(true); setProbeErr(''); setProbe(null)
-    onRemember && onRemember('single', u)
     try {
       const info = await rpc('video:probe', { url: u })
       setProbe(info || null)
       setMaxHeight('0'); setAudioOnly(false)
+      if (info && onRemember) {
+        onRemember('single', u, {
+          title: info.title || '', bvid: info.id || '', thumb: info.thumbnail || '',
+          site: info.site || '', probe: info,
+        })
+      }
     } catch (e) {
       setProbeErr(errText(e))
     } finally { setProbing(false) }
@@ -72,8 +84,9 @@ function SingleResource({ tasks, notify, auth, history, onRemember, onRemoveHist
 
   const doDownload = async () => {
     if (!probe || submitting) return
-    setSubmitting(true)
+    setSubmitting(true); setProbeErr('')
     try {
+      // 点下载时由宿主先确认视频仍存在/可连通（下架或消失会在此抛出错误，不会加入队列）
       const res = await rpc('video:download', {
         url: probe.webpage_url || url.trim(),
         site: probe.site, id: probe.id, title: probe.title, uploader: probe.uploader,
@@ -83,16 +96,28 @@ function SingleResource({ tasks, notify, auth, history, onRemember, onRemoveHist
       notify(`已加入下载队列：${probe.title || probe.id || ''}`)
       if (!res || !res.taskId) notify('任务已提交，请在上方「任务列表」查看进度')
     } catch (e) {
+      setProbeErr(errText(e))
       fail(e)
     } finally { setSubmitting(false) }
+  }
+
+  const pickHistory = (it) => {
+    if (!it) return
+    setUrl(it.url); setProbeErr(''); setMaxHeight('0'); setAudioOnly(false)
+    if (it.probe && typeof it.probe === 'object') {
+      // 点击记录直接展示上次保存的解析结果，不再重新搜索
+      setProbe(it.probe)
+      return
+    }
+    // 旧记录没有缓存详情时才重新解析
+    setProbe(null)
+    doProbe(it.url)
   }
 
   const heights = React.useMemo(() => {
     const list = (probe && probe.formats) || []
     return [...new Set(list.map((f) => Number(f.height) || 0).filter((x) => x > 0))].sort((a, b) => b - a)
   }, [probe])
-
-  const recent = tasks.slice(0, 4)
 
   return h(React.Fragment, null,
     h('div', { className: 'dc-card' },
@@ -103,7 +128,7 @@ function SingleResource({ tasks, notify, auth, history, onRemember, onRemoveHist
           onKeyDown: (e) => { if (e.key === 'Enter') doProbe() },
           'aria-label': '视频链接', spellCheck: false,
         }),
-        h(Btn, { variant: 'primary', onClick: doProbe, disabled: probing || !url.trim() }, probing ? h(Spinner, null) : '解析')),
+        h(Btn, { variant: 'primary', onClick: () => doProbe(), disabled: probing || !url.trim() }, probing ? h(Spinner, null) : '解析')),
       probeErr ? h('div', { style: { marginTop: 8 } }, h(Notice, { tone: 'error' }, probeErr)) : null,
       !auth || !auth.loggedIn
         ? h('div', { className: 'dc-hint', style: { marginTop: 8 } }, '提示：尚未登录 B 站，普通视频可下载；充电专属内容需先到「设置 → 账号」扫码登录。')
@@ -112,8 +137,8 @@ function SingleResource({ tasks, notify, auth, history, onRemember, onRemoveHist
     h(SearchHistory, {
       title: '单资源搜索记录',
       items: history || [],
-      hint: '点击记录可重新填入输入框',
-      onPick: (u) => { setUrl(u); setProbeErr('') },
+      hint: '点击记录直接查看上次结果，无需重新搜索',
+      onPick: pickHistory,
       onRemove: (u) => onRemoveHistory && onRemoveHistory('single', u),
     }),
 
@@ -153,17 +178,6 @@ function SingleResource({ tasks, notify, auth, history, onRemember, onRemoveHist
             probe.site === 'hanime' ? `命名：上传者_上传日期_标题 [${probe.id || 'id'}]` :
               '将使用 yt-dlp 的默认命名模板（上传者_上传日期_标题 [id]）。'))
       : null,
-
-    recent.length
-      ? h('div', { className: 'dc-card' },
-        h('div', { className: 'dc-card-head' }, h('span', { className: 'dc-h2' }, '最近任务'), h('span', { className: 'dc-hint' }, '点击右上角「任务列表」查看全部')),
-        recent.map((t) => h('div', { key: t.id, className: 'dc-row', style: { padding: '4px 0' } },
-          h(Tag, { tone: t.status === 'failed' ? 'danger' : t.status === 'done' ? 'ok' : t.status === 'downloading' ? 'brand' : '' }, STATUS_TEXT[t.status] || t.status),
-          h('span', { className: 'dc-grow dc-small', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, t.title || t.url || '下载任务'),
-          t.status === 'downloading' || t.status === 'queued'
-            ? h('span', { className: 'dc-hint' }, `${fmtPercent(t.percent)}${t.speed ? ` · ${fmtSpeed(t.speed)}` : ''}`)
-            : t.error ? h('span', { className: 'dc-hint', title: t.error }, t.error.slice(0, 40)) : h('span', { className: 'dc-hint' }, fmtTime(t.updated || t.created)))))
-      : null,
   )
 }
 
@@ -174,7 +188,6 @@ function ym(ts) {
 }
 
 function UpResources({ notify, history, onRemember, onRemoveHistory }) {
-  const fail = useNotifyErr(notify)
   const [upUrl, setUpUrl] = React.useState('')
   const [upLoading, setUpLoading] = React.useState(false)
   const [upData, setUpData] = React.useState(null)
@@ -187,19 +200,48 @@ function UpResources({ notify, history, onRemember, onRemoveHistory }) {
   const [durMax, setDurMax] = React.useState('')
   const [batchBusy, setBatchBusy] = React.useState(false)
 
-  const doList = async () => {
-    const u = upUrl.trim()
+  const resetFilters = () => { setFCharge('all'); setMFrom(''); setMTo(''); setDurMin(''); setDurMax('') }
+
+  const doList = async (input) => {
+    const u = String(input === undefined ? upUrl : input).trim()
     if (!u || upLoading) return
     setUpLoading(true); setUpErr(''); setUpData(null); setSel(new Set())
-    onRemember && onRemember('up', u)
     try {
       const data = await rpc('up:list', { url: u })
       const videos = ((data && data.videos) || []).slice().sort((a, b) => (Number(b.created) || 0) - (Number(a.created) || 0))
-      setUpData({ ...data, videos })
-      setFCharge('all'); setMFrom(''); setMTo(''); setDurMin(''); setDurMax('')
+      const merged = { ...data, videos }
+      setUpData(merged)
+      resetFilters()
+      if (onRemember) {
+        const latest = videos[0] || null
+        onRemember('up', u, {
+          name: merged.author || merged.name || '',
+          face: merged.face || '',
+          mid: merged.mid || 0,
+          title: latest ? latest.title || '' : '',
+          bvid: latest ? latest.id || '' : '',
+          thumb: latest ? latest.thumb || '' : '',
+          total: merged.total || videos.length,
+          data: merged,
+        })
+      }
     } catch (e) {
       setUpErr(errText(e))
     } finally { setUpLoading(false) }
+  }
+
+  const pickUpHistory = (it) => {
+    if (!it) return
+    setUpUrl(it.url); setUpErr(''); setSel(new Set())
+    if (it.data && Array.isArray(it.data.videos)) {
+      // 点击记录直接使用上次保存的视频列表，不再重新搜索
+      const videos = it.data.videos.slice().sort((a, b) => (Number(b.created) || 0) - (Number(a.created) || 0))
+      setUpData({ ...it.data, videos })
+      resetFilters()
+      return
+    }
+    setUpData(null)
+    doList(it.url)
   }
 
   const err = React.useMemo(() => {
@@ -240,7 +282,8 @@ function UpResources({ notify, history, onRemember, onRemoveHistory }) {
     const chosen = upData.videos.filter((v) => sel.has(v.id))
     if (!chosen.length) return notify('请先勾选要下载的视频')
     setBatchBusy(true)
-    let ok = 0; let bad = 0
+    let ok = 0
+    const fails = []
     for (const v of chosen) {
       try {
         await rpc('video:download', {
@@ -248,10 +291,12 @@ function UpResources({ notify, history, onRemember, onRemoveHistory }) {
           uploader: upData.author || upData.name || '', duration: v.duration, thumbnail: v.thumb,
         })
         ok++
-      } catch (e) { bad++ }
+      } catch (e) {
+        fails.push(errText(e))
+      }
     }
     setBatchBusy(false)
-    if (bad) notify(`已加入下载队列 ${ok} 个，失败 ${bad} 个`, 'error')
+    if (fails.length) notify(`已加入下载队列 ${ok} 个，失败 ${fails.length} 个：${fails[0]}`, 'error')
     else notify(`已加入下载队列 ${ok} 个视频`)
   }
 
@@ -265,15 +310,15 @@ function UpResources({ notify, history, onRemember, onRemoveHistory }) {
           onKeyDown: (e) => { if (e.key === 'Enter') doList() },
           'aria-label': 'UP 主空间链接', spellCheck: false,
         }),
-        h(Btn, { variant: 'primary', onClick: doList, disabled: upLoading || !upUrl.trim() }, upLoading ? h(Spinner, null) : '获取视频列表')),
+        h(Btn, { variant: 'primary', onClick: () => doList(), disabled: upLoading || !upUrl.trim() }, upLoading ? h(Spinner, null) : '获取视频列表')),
       upErr ? h('div', { style: { marginTop: 8 } }, h(Notice, { tone: 'error' }, upErr)) : null,
       upLoading ? h('div', { className: 'dc-hint', style: { marginTop: 8 } }, '正在获取 UP 主的全部视频（含充电视频），数量多时需要稍等…') : null),
 
     h(SearchHistory, {
       title: 'UP 主搜索记录',
       items: history || [],
-      hint: '点击记录可重新填入输入框',
-      onPick: (u) => { setUpUrl(u); setUpErr('') },
+      hint: '点击记录直接查看上次的视频列表，无需重新搜索',
+      onPick: pickUpHistory,
       onRemove: (u) => onRemoveHistory && onRemoveHistory('up', u),
     }),
 
@@ -304,7 +349,7 @@ function UpResources({ notify, history, onRemember, onRemoveHistory }) {
           h('label', { className: 'dc-field' },
             h('span', { className: 'dc-field-label' }, '时长 ≤（分钟）'),
             h('input', { type: 'number', min: 0, className: 'dc-input', value: durMax, onChange: (e) => setDurMax(e.target.value), placeholder: '不限' })),
-          h(Btn, { variant: 'ghost', size: 'sm', onClick: () => { setFCharge('all'); setMFrom(''); setMTo(''); setDurMin(''); setDurMax('') } }, '重置筛选')),
+          h(Btn, { variant: 'ghost', size: 'sm', onClick: resetFilters }, '重置筛选')),
         err ? h('div', { style: { marginTop: 6 } }, h(Notice, { tone: 'error' }, err)) : null,
         h('div', { className: 'dc-row', style: { marginTop: 10 } },
           h(Btn, { size: 'sm', onClick: selectVisible, disabled: !visible.length }, '全选当前可见'),
@@ -332,7 +377,7 @@ function UpResources({ notify, history, onRemember, onRemoveHistory }) {
   )
 }
 
-/** 搜索记录列表：每个条目可点击重新填入输入框，并带独立的「删除」按钮。 */
+/** 搜索记录列表：显示缩略图、视频标题与 BV 号；点击直接恢复上次结果（不重新搜索），每条带独立的「删除」按钮。 */
 function SearchHistory({ title, items, hint, onPick, onRemove }) {
   const has = items && items.length > 0
   return h('div', { className: 'dc-card', 'data-history': 'search' },
@@ -340,8 +385,26 @@ function SearchHistory({ title, items, hint, onPick, onRemove }) {
       h('span', { className: 'dc-h2' }, title || '搜索记录'),
       has ? h('span', { className: 'dc-hint' }, hint || '') : null),
     has
-      ? h('div', { className: 'dc-history-list' }, items.map((it) => h('div', { key: it.url, className: 'dc-history-item' },
-        h('button', { type: 'button', className: 'dc-history-link', title: it.url, onClick: () => onPick(it.url) }, it.url),
-        h(Btn, { size: 'sm', variant: 'ghost', 'aria-label': `删除搜索记录 ${it.url}`, onClick: () => onRemove(it.url) }, '删除'))))
+      ? h('div', { className: 'dc-history-list' }, items.map((it) => {
+        const hasProbe = !!(it.probe && typeof it.probe === 'object')
+        const hasData = !!(it.data && Array.isArray(it.data.videos))
+        const legacy = !hasProbe && !hasData
+        const m = String(it.url || '').match(/BV[0-9A-Za-z]{10}/)
+        const bvid = it.bvid || (m ? m[0] : '')
+        const label = it.title || (legacy ? (bvid ? '视频（未缓存标题）' : '旧版搜索记录') : '（无标题）')
+        return h('div', { key: it.url, className: 'dc-history-item' },
+          h('button', { type: 'button', className: 'dc-history-link', title: legacy ? '点击重新解析该记录' : '点击直接查看上次结果', onClick: () => onPick(it) },
+            h(Thumb, { src: it.thumb, w: 96, hgt: 54 }),
+            h('span', { className: 'dc-history-info' },
+              h('span', { className: 'dc-history-title' }, label),
+              h('span', { className: 'dc-history-sub' },
+                bvid ? h('span', { className: 'dc-history-bv' }, bvid) : null,
+                it.name ? h('span', null, `UP 主 · ${it.name}`) : null,
+                hasProbe && it.probe.uploader ? h('span', null, it.probe.uploader) : null,
+                hasProbe && Number(it.probe.duration) > 0 ? h('span', null, fmtDuration(it.probe.duration)) : null,
+                hasData ? h('span', null, `共 ${it.data.total || it.data.videos.length} 个视频`) : null,
+                legacy ? h('span', null, '点击重新解析') : null))),
+          h(Btn, { size: 'sm', variant: 'ghost', 'aria-label': `删除搜索记录 ${label}`, onClick: () => onRemove(it.url) }, '删除'))
+      }))
       : h('div', { className: 'dc-hint', style: { marginTop: 4 } }, '暂无搜索记录'))
 }

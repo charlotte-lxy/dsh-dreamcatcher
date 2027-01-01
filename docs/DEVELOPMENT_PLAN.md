@@ -198,6 +198,12 @@ dsh-dreamcatcher/
 - 验证：标准测试向量 `7cd084941338484aae1ad9425b84077c` + `4932caff0ff746eab6f01bf08b70ac45` → `ea1db124af3c7062474693fa704f4ff8`；本机登录态对 UP 主 `3493282111818202`：`up:list` 返回 58 个视频（充电 45、普通 13，作者「陈玺颜」），`subs:preview` 返回 `bilibili:up:3493282111818202`（total 58、已下载 19、待下载 39）。`src/host/selftest.mjs` 增加 WBI mixinKey 回归断言。
 - 版本：`package.json` 0.2.5；`node scripts/self-test.mjs`、`node src/host/selftest.mjs` 全部通过。
 
+### 9.10 体验优化与下载前检查（0.2.6，2027-01-01）
+- **搜索记录**：`src/host/searchHistory.js` 记录结构升级为 `single: {url, at, title, bvid, thumb, site, probe?}` 与 `up: {url, at, name, face, title, bvid, thumb, data?}`；`sanitizeProbe` / `sanitizeVideo` / `sanitizeUpData` 精简缓存（formats ≤100、UP 视频 ≤500、字符串截断），`addSearchHistory(paths, type, url, meta)` 合并旧缓存（不带 probe/data 时保留），旧版仅 url 记录仍兼容。`src/client/pages/FetchPage.jsx` 的 `SearchHistory` 改为显示缩略图 + 标题 + BV 号与副信息；点击记录直接用缓存结果（`pickHistory` / `pickUpHistory`），旧记录才重新请求；仅解析/获取列表成功后才写入记录摘要。
+- **单资源页**：移除「最近任务」卡片，任务统一在顶栏「任务列表」查看。
+- **下载前存在性检查**：`src/host/bilibili.js` 新增 `checkVideoAvailable(bvid, opts)`（`x/web-interface/view`，-404/62002/62004/62012 判定为已下架/不可见，其它错误原样抛出）；`src/host/app.js` 的 `enqueueDownload` 改为 async，对 B 站视频先检查再入队并提示原因；`src/host/ytdlp.js` 的 `explainYtDlpError` 增加「视频不存在/已下架/404」分类。
+- 验证：`node scripts/build-client.mjs`（client.js 121.2kb）、`node --check client.js`、`node scripts/self-test.mjs`（version 0.2.6）、`node src/host/selftest.mjs`（30 组）全部通过。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。

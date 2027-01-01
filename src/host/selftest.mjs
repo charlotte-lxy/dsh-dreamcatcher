@@ -87,9 +87,47 @@ try {
   assert.equal(r.ok, true)
   assert.equal(r.result.items[0].url, 'https://www.bilibili.com/video/BV1xx411c7mD')
   assert.equal(r.result.items.length, 2)
+  // 带结果摘要（标题 / BV 号 / 缩略图 / 上次解析结果）的搜索记录
+  r = await app.rpc({ channel: 'history:add', args: {
+    type: 'single',
+    url: 'https://www.bilibili.com/video/BV1xx411c7mD',
+    meta: { title: '测试视频', bvid: 'BV1xx411c7mD', thumb: 'https://i0.hdslb.com/a.jpg', probe: {
+      site: 'bilibili', id: 'BV1xx411c7mD', title: '测试视频', duration: 12, thumbnail: 'https://i0.hdslb.com/a.jpg',
+      formats: [{ height: 1080 }, { height: 720 }], tags: ['测试'], upowerExclusive: true, evil: 'x',
+    } },
+  } })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.items[0].title, '测试视频')
+  assert.equal(r.result.items[0].bvid, 'BV1xx411c7mD')
+  assert.equal(r.result.items[0].thumb, 'https://i0.hdslb.com/a.jpg')
+  assert.equal(r.result.items[0].probe.duration, 12)
+  assert.equal(r.result.items[0].probe.formats.length, 2)
+  assert.equal(r.result.items[0].probe.formats[0].height, 1080)
+  assert.equal(r.result.items[0].probe.evil, undefined)
+  // 再次只刷新排序（不带 meta）时保留缓存
+  r = await app.rpc({ channel: 'history:add', args: { type: 'single', url: 'https://www.bilibili.com/video/BV1xx411c7mD' } })
+  assert.equal(r.result.items[0].title, '测试视频')
+  assert.equal(r.result.items[0].probe.duration, 12)
+  r = await app.rpc({ channel: 'history:add', args: { type: 'single', url: 'https://www.bilibili.com/video/BV1GJ411x7h7' } })
+  assert.equal(r.result.items[0].probe, undefined)
+  // UP 主记录缓存视频列表，并以最新视频的标题/BV号/缩略图作为摘要
+  r = await app.rpc({ channel: 'history:add', args: { type: 'up', url: 'https://space.bilibili.com/777536', meta: {
+    name: '测试UP', data: { mid: 777536, author: '测试UP', total: 2, videos: [
+      { id: 'BV1aa411c7aa', title: '最新视频', thumb: 'https://i0.hdslb.com/b.jpg', duration: 30, created: 200 },
+      { id: 'BV1bb411c7bb', title: '旧视频', created: 100 },
+    ] },
+  } } })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.items[0].name, '测试UP')
+  assert.equal(r.result.items[0].bvid, 'BV1aa411c7aa')
+  assert.equal(r.result.items[0].thumb, 'https://i0.hdslb.com/b.jpg')
+  assert.equal(r.result.items[0].data.videos.length, 2)
+  assert.equal(r.result.items[0].data.videos[1].title, '旧视频')
   r = await app.rpc({ channel: 'history:list' })
   assert.equal(r.result.single.length, 2)
   assert.equal(r.result.up.length, 1)
+  assert.equal(r.result.single.find((x) => x.url.includes('BV1xx411c7mD')).probe.duration, 12)
+  assert.equal(r.result.up[0].data.videos[0].id, 'BV1aa411c7aa')
   r = await app.rpc({ channel: 'history:remove', args: { type: 'single', url: 'https://www.bilibili.com/video/BV1xx411c7mD' } })
   assert.equal(r.ok, true)
   assert.deepEqual(r.result.items.map((x) => x.url), ['https://www.bilibili.com/video/BV1GJ411x7h7'])
@@ -99,7 +137,7 @@ try {
   r = await app.rpc({ channel: 'history:add', args: { type: 'single', url: '   ' } })
   assert.equal(r.ok, false)
   assert.match(r.error.message, /缺少搜索内容/)
-  ok('history：single/up 分类保存、去重、有序、删除与非法类型校验')
+  ok('history：single/up 分类保存、去重、有序、删除、非法类型校验与结果摘要缓存')
 
   // 4. settings:get 默认值
   r = await app.rpc({ channel: 'settings:get' })

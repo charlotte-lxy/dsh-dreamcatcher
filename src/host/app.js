@@ -357,7 +357,7 @@ export class App {
   // ------------------------------------------------------------------
   // 下载任务
   // ------------------------------------------------------------------
-  enqueueDownload(args) {
+  async enqueueDownload(args) {
     const url = String(args.url || '').trim()
     const id = args.id != null ? String(args.id) : ''
     let site = String(args.site || '').trim()
@@ -381,6 +381,22 @@ export class App {
       maxHeight: args.maxHeight != null && args.maxHeight !== '' ? Number(args.maxHeight) : undefined,
     }
     if (spec.maxHeight !== undefined && (!Number.isFinite(spec.maxHeight) || spec.maxHeight <= 0)) throw new Error('最高分辨率参数无效')
+    // 点下载时先确认视频仍然存在、接口能连通：B 站用视频详情接口轻量检查（对 UP 主列表/搜索记录里的缓存条目同样生效）；
+    // 稿件已下架/删除时给出明确提示并且不入队；连不上或接口异常时也中止并说明原因。
+    if (site === 'bilibili') {
+      const m = `${id} ${finalUrl}`.match(/BV[0-9A-Za-z]{10}/)
+      if (m) {
+        let chk
+        try {
+          chk = await bili.checkVideoAvailable(m[0], { paths: this.paths })
+        } catch (err) {
+          throw new Error(`下载前无法连接或确认视频状态，未加入下载队列：${errMsg(err)}`)
+        }
+        if (chk && chk.available === false) {
+          throw new Error(`视频可能已下架或已消失，无法下载（${chk.message || m[0]}）`)
+        }
+      }
+    }
     return this.tasks.enqueue(spec)
   }
 
@@ -449,7 +465,7 @@ export class App {
         if (!url) throw new Error('请输入 UP 主空间链接')
         return await bili.listUpVideos(url, { paths: this.paths, settings })
       }
-      case 'video:download': return this.enqueueDownload(args)
+      case 'video:download': return await this.enqueueDownload(args)
       case 'video:cancel': return this.tasks.cancel(String(args.id || ''))
       case 'tasks:list': return this.tasks.list()
       case 'tasks:clear': return this.tasks.clearFinished()
@@ -512,7 +528,7 @@ export class App {
       case 'update:check': return await this.updateCheck()
       case 'folders:list': return filesMod.listFolders(args.path != null && String(args.path).trim() ? String(args.path) : os.homedir())
       case 'history:list': return listSearchHistory(this.paths)
-      case 'history:add': return addSearchHistory(this.paths, String(args.type || ''), args.url)
+      case 'history:add': return addSearchHistory(this.paths, String(args.type || ''), args.url, args.meta)
       case 'history:remove': return removeSearchHistory(this.paths, String(args.type || ''), args.url)
       default:
         throw new Error('未知频道：' + String(channel))

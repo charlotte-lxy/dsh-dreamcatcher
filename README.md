@@ -99,6 +99,8 @@ npm run test:host    # 宿主侧自检（不联网）
 
 0.2.5 修复 B 站订阅报「B 站接口返回 -403：访问权限不足」的问题：原 WBI 签名密钥计算只取了 subKey、未按标准表重排，导致 `x/space/wbi/arc/search` 验签失败；现已修正 `mixinKey`，UP 主订阅与视频列表恢复正常（与是否充电无关）。
 
+0.2.6 优化搜索记录与下载前检查：搜索记录改为显示缩略图、视频标题与 BV 号，点击记录直接用上次缓存的解析结果/视频列表恢复展示（不再重新搜索，旧记录才重新解析）；单资源页移除「最近任务」，统一在右上角「任务列表」查看；点击下载（含 UP 主批量）时先检查视频仍存在且可连通，已下架/消失或无法连接会明确提示且不加入队列。
+
 ## 上架 dsh-market 准备
 
 dsh-market 的插件列表来自精选仓库 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)：向它提交 PR，在 `data/plugins/` 新增一个 YAML 条目，合并后 dsh-market 通常会在一天内收录，之后就能在市场里搜到并一键安装。

@@ -115,6 +115,22 @@ export async function fetchNav(cookie) {
   return (j && j.data) || {}
 }
 
+/** 下载前核查：通过视频详情接口确认稿件是否仍然存在/可见。
+ *  返回 { available: false, message } 表示稿件已下架/删除/不可见；其它错误（网络、超时、风控）原样抛出。 */
+export async function checkVideoAvailable(bvid, opts = {}) {
+  const id = String(bvid || '').trim()
+  if (!/^BV[0-9A-Za-z]{10}$/.test(id)) return { available: true, checked: false }
+  const cookie = opts.cookie !== undefined ? opts.cookie : (opts.paths ? biliCookieHeader(opts.paths) : '')
+  try {
+    await biliJson(`https://api.bilibili.com/x/web-interface/view?bvid=${id}`, { cookie, timeoutMs: opts.timeoutMs || 12000 })
+    return { available: true, checked: true }
+  } catch (err) {
+    const msg = String(err && err.message ? err.message : err)
+    if (/-404|62002|62004|62012|啥都木有|稿件不可见/.test(msg)) return { available: false, checked: true, message: msg }
+    throw err
+  }
+}
+
 export async function fetchUpProfile(mid, opts = {}) {
   try {
     const cookie = opts.cookie ?? biliCookieHeader(opts.paths)
