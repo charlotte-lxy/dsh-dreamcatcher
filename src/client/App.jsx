@@ -25,6 +25,9 @@ export function App() {
   const [settings, setSettings] = React.useState(null)
   const [tasks, setTasks] = React.useState([])
   const [subs, setSubs] = React.useState([])
+  const [uploads, setUploads] = React.useState([])
+  const [uploadProg, setUploadProg] = React.useState(null)
+  const [fileVersion, setFileVersion] = React.useState(0)
   const [version, setVersion] = React.useState(null)
   const [auth, setAuth] = React.useState({ loggedIn: false })
   const [toast, setToast] = React.useState(null)
@@ -50,6 +53,13 @@ export function App() {
     } catch (e) { notify(errText(e), 'error') }
   }, [notify])
 
+  const refreshUploads = React.useCallback(async () => {
+    try {
+      const list = await rpc('uploads:list')
+      setUploads(Array.isArray(list) ? list : [])
+    } catch { /* 上传列表刷新失败时保持原状态 */ }
+  }, [])
+
   const refreshAuth = React.useCallback(async () => {
     try {
       const st = await rpc('auth:status')
@@ -67,8 +77,8 @@ export function App() {
   React.useEffect(() => {
     let alive = true
     const load = async () => {
-      const [s, t, sb, v] = await Promise.allSettled([
-        rpc('settings:get'), rpc('tasks:list'), rpc('subs:list'), rpc('app:version'),
+      const [s, t, sb, v, up] = await Promise.allSettled([
+        rpc('settings:get'), rpc('tasks:list'), rpc('subs:list'), rpc('app:version'), rpc('uploads:list'),
       ])
       if (!alive) return
       if (s.status === 'fulfilled') setSettings(s.value)
@@ -82,6 +92,7 @@ export function App() {
           setEnginePrompt(true)
         }
       }
+      if (up.status === 'fulfilled') setUploads(Array.isArray(up.value) ? up.value : [])
       if (s.status === 'rejected') setBootErr(errText(s.reason))
       setBooting(false)
     }
@@ -90,6 +101,9 @@ export function App() {
     const off = subscribeEvents((channel, args) => {
       if (channel === 'tasks') setTasks(Array.isArray(args) ? args : [])
       else if (channel === 'subs') setSubs(Array.isArray(args) ? args : [])
+      else if (channel === 'upload:history') setUploads(Array.isArray(args) ? args : [])
+      else if (channel === 'upload:progress' && args) setUploadProg(args)
+      else if (channel === 'files:changed') setFileVersion((v) => v + 1)
       else if (channel === 'engine:progress' && args) {
         setEngineProg(args)
         if (args.phase === 'complete' || args.phase === 'error') {
@@ -112,8 +126,12 @@ export function App() {
   const running = tasks.filter((t) => t.status === 'downloading')
   const queued = tasks.filter((t) => t.status === 'queued')
   const totalSpeed = running.reduce((a, t) => a + (Number(t.speed) || 0), 0)
+  const uploadingNow = !!(uploadProg && (uploadProg.phase === 'start' || uploadProg.phase === 'chunk'))
+  const uploadPercent = uploadProg && Number(uploadProg.total) > 0
+    ? Math.min(100, Math.round((Number(uploadProg.done) || 0) / Number(uploadProg.total) * 100)) : 0
+  const busy = !!(running.length || queued.length || uploadingNow)
   const subSettings = subSettingsKey ? subs.find((s) => s.key === subSettingsKey) || null : null
-  const filesTick = React.useMemo(() => tasks.filter((t) => t.status === 'done').length, [tasks])
+  const filesTick = React.useMemo(() => `${tasks.filter((t) => t.status === 'done').length}:${fileVersion}`, [tasks, fileVersion])
   const doneTick = React.useMemo(() => tasks.filter((t) => t.status === 'done' || t.status === 'failed' || t.status === 'canceled' || t.status === 'interrupted').length, [tasks])
 
   const openEngineUpdate = () => {
@@ -130,13 +148,14 @@ export function App() {
       version && version.version ? h('span', { className: 'dc-ver' }, `v${version.version}`) : null,
       h('span', { className: 'dc-top-spacer' }),
       h('span', { className: 'dc-state', title: '当前下载状态' },
-        h('span', { className: `dc-state-dot${running.length || queued.length ? ' is-busy' : ''}` }),
+        h('span', { className: `dc-state-dot${busy ? ' is-busy' : ''}` }),
         running.length
           ? `下载中 ${running.length} 个${queued.length ? ` · 排队 ${queued.length}` : ''}${totalSpeed ? ` · ${fmtSpeed(totalSpeed)}` : ''}`
-          : queued.length ? `排队 ${queued.length} 个` : '空闲'),
-      h('button', { type: 'button', className: 'dc-badge-btn', onClick: () => setDialog('tasks'), title: '查看下载任务列表' },
+          : queued.length ? `排队 ${queued.length} 个` : (uploadingNow ? `上传中 ${uploadPercent}%` : '空闲'),
+        uploadingNow && running.length ? ` · 上传 ${uploadPercent}%` : null),
+      h('button', { type: 'button', className: 'dc-badge-btn', onClick: () => setDialog('tasks'), title: '查看下载与上传任务列表' },
         '任务列表',
-        h('span', { className: `dc-badge-num${running.length || queued.length ? ' is-on' : ''}` }, tasks.length))),
+        h('span', { className: `dc-badge-num${busy ? ' is-on' : ''}` }, tasks.length + (uploadingNow ? 1 : 0)))),
     h('div', { className: 'dc-nav', role: 'tablist' },
       NAV.map((n) => h('button', {
         key: n.id, type: 'button', role: 'tab', 'aria-selected': nav === n.id,
@@ -162,7 +181,11 @@ export function App() {
               onTitleChange: () => { },
             }))),
     toast ? h('div', { className: `dc-toast${toast.kind === 'error' ? ' dc-toast-error' : ''}`, role: 'status' }, toast.message) : null,
-    dialog === 'tasks' && h(TasksDialog, { tasks, notify, onClose: () => setDialog(null) }),
+    dialog === 'tasks' && h(TasksDialog, {
+      tasks, uploads, uploadProg, notify,
+      onClose: () => setDialog(null),
+      onUploadsChanged: () => { refreshUploads(); reloadSubs() },
+    }),
     dialog === 'subSettings' && subSettings && h(SubSettingsDialog, {
       sub: subSettings, notify,
       onClose: () => setDialog(null),

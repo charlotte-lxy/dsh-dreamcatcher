@@ -204,6 +204,12 @@ dsh-dreamcatcher/
 - **下载前存在性检查**：`src/host/bilibili.js` 新增 `checkVideoAvailable(bvid, opts)`（`x/web-interface/view`，-404/62002/62004/62012 判定为已下架/不可见，其它错误原样抛出）；`src/host/app.js` 的 `enqueueDownload` 改为 async，对 B 站视频先检查再入队并提示原因；`src/host/ytdlp.js` 的 `explainYtDlpError` 增加「视频不存在/已下架/404」分类。
 - 验证：`node scripts/build-client.mjs`（client.js 121.2kb）、`node --check client.js`、`node scripts/self-test.mjs`（version 0.2.6）、`node src/host/selftest.mjs`（30 组）全部通过。
 
+### 9.11 绿联云云同步（0.2.7，2027-01-01）
+- **宿主新增模块**：`src/host/ugreen.js`（账号配置、RSA 加密登录、会话 20 分钟复用、`/volume1` 共享目录与普通目录浏览、逐级建目录、8MB 分块上传、登录态失效自动重试一次）与 `src/host/uploads.js`（上传任务、`uploads:list/clearHistory/clearLocal`、同名同大小跳过、自动/手动同步、上传进度事件、删除已上传的本地文件、上传历史）。
+- **宿主集成**：`src/host/app.js` 新增 `ugreen:config/save/test/logout/listDir/mkdir`、`subs:sync/syncAll`、`uploads:list/clearHistory/clearLocal` 频道；`_subsWithCloud()` 为订阅附加云同步状态；下载任务完成（`onDownloadDone`）时自动触发对应订阅的自动上传；启动后 3 秒补跑一次漏掉的上传任务。`src/host/tasks.js` 的公开任务新增 `subKey` 字段。
+- **客户端**：`SettingsPage.jsx` 账号管理新增绿联云账号表单（保存并登录、测试连接、退出登录）；`Dialogs.jsx` 的订阅设置弹窗新增云同步配置与目录选择弹窗（`CloudDirPicker`），任务列表新增「上传」页签（实时进度、上传任务、上传历史）；`SubsPage.jsx` 订阅卡片新增云同步状态与「立即同步」；`App.jsx` 接入上传状态与 SSE 事件。
+- **验证**：`node scripts/build-client.mjs`（client.js 144.3kb）、`node --check client.js`、`node scripts/self-test.mjs`（version 0.2.7）、`node src/host/selftest.mjs`（30 组）全部通过；绿联云模块 mock 测试 33 组断言通过；`ugreen.js`/`uploads.js` 的真实 NAS 登录与上传待在用户提供账号后实测。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。

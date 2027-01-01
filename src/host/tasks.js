@@ -78,6 +78,7 @@ function normalizeStoredTask(raw) {
     maxHeight: Math.max(0, Number(t.maxHeight) || 0),
     duration: Math.max(0, Number(t.duration) || 0),
     videoId: str(t.videoId),
+    subKey: str(t.subKey),
     created: Number(t.created) > 0 ? Number(t.created) : Date.now(),
     updated: Date.now(),
   }
@@ -105,6 +106,7 @@ function publicTask(t) {
     maxHeight: t.maxHeight,
     duration: t.duration,
     videoId: t.videoId,
+    subKey: t.subKey,
     created: t.created,
     updated: t.updated,
   }
@@ -208,6 +210,7 @@ export class TaskManager {
     this.paths = opts.paths
     this.getSettings = typeof opts.getSettings === 'function' ? opts.getSettings : () => opts.settings || {}
     this.broadcast = typeof opts.broadcast === 'function' ? opts.broadcast : () => {}
+    this.onDownloadDone = typeof opts.onDownloadDone === 'function' ? opts.onDownloadDone : null
     this.tasks = []
     this.runtime = new Map()
     this._idleWaiters = []
@@ -324,6 +327,7 @@ export class TaskManager {
       maxHeight,
       duration: Math.max(0, Number(spec.duration) || 0),
       videoId,
+      subKey: str(spec.subKey),
       created: now,
       updated: now,
     }
@@ -408,6 +412,9 @@ export class TaskManager {
     this._persist()
     this._emit()
     this._pump()
+    if (task.status === 'done' && task.filename && this.onDownloadDone) {
+      try { this.onDownloadDone(publicTask(task), this.getSettings() || {}) } catch { /* 后处理通知失败不影响任务 */ }
+    }
   }
 
   _applyProgress(task, rt, p) {

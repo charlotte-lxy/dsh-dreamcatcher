@@ -68,6 +68,18 @@ function SubCard({ sub, expanded, compare, compareLoading, selected, setSelected
   const isOpen = expanded === sub.key
   const busy = busyKey === sub.key
   const videos = compare && Array.isArray(compare.videos) ? compare.videos : []
+  const [syncing, setSyncing] = React.useState(false)
+  const cloudCfg = sub.cloud && sub.cloud.provider === 'ugreen' ? sub.cloud : null
+  const doSync = async () => {
+    if (syncing) return
+    if (!cloudCfg || !cloudCfg.dest) { notify('请先在「订阅设置」中选择云同步上传位置', 'error'); return }
+    setSyncing(true)
+    try {
+      const res = await rpc('subs:sync', { key: sub.key })
+      notify(res && res.message ? res.message : '云同步完成')
+      await reloadSubs()
+    } catch (e) { notify(errText(e), 'error') } finally { setSyncing(false) }
+  }
   const pendingVideos = videos.filter(isPending)
   const ignored = Array.isArray(sub.ignored) ? sub.ignored : []
   const updatesCount = Array.isArray(sub.updates) ? sub.updates.length : null
@@ -129,12 +141,19 @@ function SubCard({ sub, expanded, compare, compareLoading, selected, setSelected
           h(Tag, null, SITE_TEXT[sub.site] || sub.site || ''),
           sub.autoDownload ? h(Tag, { tone: 'ok' }, '自动下载') : null,
           sub.latestOnly ? h(Tag, null, '仅拉最新') : null,
-          sub.filter && sub.filter !== 'all' ? h(Tag, null, FILTER_TEXT[sub.filter] || sub.filter) : null),
+          sub.filter && sub.filter !== 'all' ? h(Tag, null, FILTER_TEXT[sub.filter] || sub.filter) : null,
+          cloudCfg ? h(Tag, { tone: 'brand' }, '云同步') : null),
         h('div', { className: 'dc-item-sub' },
           h('span', null, `视频总数 ${total}`),
           h('span', null, `待下载 ${updatesCount != null ? updatesCount : '—'} 个`),
           h('span', null, `忽略 ${ignored.length} 个`),
           h('span', null, `上次检查 ${sub.lastCheckAt ? fmtTime(sub.lastCheckAt) : '尚未检查'}`)),
+        cloudCfg
+          ? h('div', { className: 'dc-item-sub' },
+            h('span', null, `云同步：${cloudCfg.dest || '未选择上传位置'}`),
+            cloudCfg.autoUpload ? h('span', null, '下载完成自动上传') : h('span', null, '手动同步'),
+            cloudCfg.deleteLocal ? h('span', null, '上传成功后删除本地') : null)
+          : null,
         sub.author && sub.author !== sub.name ? h('div', { className: 'dc-hint' }, sub.author) : null),
       h('div', { className: 'dc-row', style: { gap: 6, flexShrink: 0 } },
         h(Btn, { size: 'sm', onClick: () => onCheck(sub), disabled: busy || compareLoading },
@@ -143,6 +162,17 @@ function SubCard({ sub, expanded, compare, compareLoading, selected, setSelected
         h(Btn, { size: 'sm', variant: 'ghost', onClick: () => onToggleExpand(sub) }, isOpen ? '收起' : '展开'))),
     isOpen
       ? h('div', { style: { marginTop: 10 } },
+        cloudCfg
+          ? h('div', { className: 'dc-card dc-col', style: { gap: 6, marginBottom: 10 } },
+            h('div', { className: 'dc-row', style: { gap: 8 } },
+              h('span', { className: 'dc-h3' }, '云同步（绿联云）'),
+              h('span', { className: 'dc-grow' }),
+              h(Btn, { size: 'sm', variant: 'primary', onClick: doSync, disabled: syncing || downloading }, syncing ? h(Spinner, { label: '同步中' }) : '立即同步')),
+            h('div', { className: 'dc-hint' }, `上传位置：${cloudCfg.dest || '未选择'}`),
+            cloudCfg.lastRunAt
+              ? h('div', { className: 'dc-hint' }, `上次同步：${fmtTime(cloudCfg.lastRunAt)}${cloudCfg.last ? ` · 上传 ${cloudCfg.last.uploaded || 0} · 跳过 ${cloudCfg.last.skipped || 0} · 失败 ${cloudCfg.last.failed || 0}` : ''}${cloudCfg.last && cloudCfg.last.error ? ` · ${cloudCfg.last.error}` : ''}`)
+              : null)
+          : h('div', { className: 'dc-hint', style: { marginBottom: 8 } }, '未开启云同步：可在「订阅设置」中选择绿联云上传位置并开启自动上传。'),
         compareLoading
           ? h('div', { className: 'dc-empty' }, h(Spinner, { label: '正在比较订阅与本地文件…' }))
           : !compare
@@ -375,6 +405,6 @@ export function SubsPage({ subs, settings, notify, auth, reloadSubs, doneTick, t
         h(Btn, { variant: 'danger', onClick: doRemove }, '确定取消订阅')),
     }, h('div', { className: 'dc-col', style: { gap: 8 } },
       h('div', null, `确定取消订阅「${removing.name || removing.key}」吗？`),
-      h('div', { className: 'dc-hint' }, '这会删除订阅及其设置（更新范围、自动下载、忽略清单等），但不会删除已经下载到本地的文件。')))
+      h('div', { className: 'dc-hint' }, '这会删除订阅及其设置（更新范围、自动下载、忽略清单、云同步设置等），但不会删除已经下载到本地的文件和已上传到云端的内容。')))
       : null)
 }

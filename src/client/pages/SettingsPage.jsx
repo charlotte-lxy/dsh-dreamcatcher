@@ -181,6 +181,110 @@ function CookieDialog({ notify, onClose, onLoggedIn }) {
     })))
 }
 
+function UgAccountCard({ notify, onChanged }) {
+  const [loaded, setLoaded] = React.useState(false)
+  const [config, setConfig] = React.useState(null)
+  const [status, setStatus] = React.useState(null)
+  const [username, setUsername] = React.useState('')
+  const [password, setPassword] = React.useState('')
+  const [local, setLocal] = React.useState('')
+  const [remote, setRemote] = React.useState('')
+  const [endpoint, setEndpoint] = React.useState('local')
+  const [busy, setBusy] = React.useState('')
+  const [err, setErr] = React.useState('')
+
+  const load = React.useCallback(async () => {
+    try {
+      const res = await rpc('ugreen:config')
+      const cfg = (res && res.config) || {}
+      setConfig(cfg)
+      setStatus((res && res.status) || null)
+      setUsername(cfg.username || '')
+      setLocal(cfg.local || '')
+      setRemote(cfg.remote || '')
+      setEndpoint(cfg.endpoint === 'remote' ? 'remote' : 'local')
+    } catch (e) { setErr(errText(e)) } finally { setLoaded(true) }
+  }, [])
+
+  React.useEffect(() => { load() }, [load])
+
+  const doSave = async () => {
+    if (busy) return
+    if (!username.trim()) { notify('请填写绿联云账号', 'error'); return }
+    if (!local.trim() && !remote.trim()) { notify('局域网地址与远程地址至少填写一个', 'error'); return }
+    setBusy('save')
+    setErr('')
+    try {
+      const res = await rpc('ugreen:save', { username: username.trim(), password, local: local.trim(), remote: remote.trim(), endpoint })
+      const cfg = (res && res.config) || {}
+      setConfig(cfg)
+      setStatus((res && res.status) || null)
+      setPassword('')
+      if (res && res.status && res.status.ok) notify('绿联云已保存并登录成功')
+      else notify((res && res.status && res.status.error) || '绿联云已保存，但登录未成功', 'error')
+      onChanged && onChanged()
+    } catch (e) { setErr(errText(e)); notify(errText(e), 'error') } finally { setBusy('') }
+  }
+
+  const doTest = async () => {
+    if (busy) return
+    setBusy('test')
+    setErr('')
+    try {
+      const res = await rpc('ugreen:test')
+      setStatus(res || null)
+      if (res && res.ok) notify(`绿联云连接正常（${res.username || username}）`)
+      else notify((res && res.error) || '绿联云连接失败', 'error')
+    } catch (e) { setErr(errText(e)); notify(errText(e), 'error') } finally { setBusy('') }
+  }
+
+  const doLogout = async () => {
+    if (busy) return
+    setBusy('logout')
+    setErr('')
+    try {
+      await rpc('ugreen:logout')
+      setStatus({ ok: false, error: '已退出登录（已清除会话，下次同步会自动重新登录）', username: username, endpoint })
+      notify('已退出绿联云登录')
+      onChanged && onChanged()
+    } catch (e) { setErr(errText(e)); notify(errText(e), 'error') } finally { setBusy('') }
+  }
+
+  if (!loaded) {
+    return h('div', { className: 'dc-card dc-col', style: { gap: 8 } },
+      h('div', { className: 'dc-h3' }, '绿联云（UGREEN）'),
+      h(Spinner, { label: '正在读取绿联云账号…' }))
+  }
+
+  const hasPassword = !!(config && config.hasPassword)
+  const connected = !!(status && status.ok)
+  return h('div', { className: 'dc-card dc-col', style: { gap: 10 } },
+    h('div', { className: 'dc-row', style: { gap: 8, flexWrap: 'wrap' } },
+      h('div', { className: 'dc-h3' }, '绿联云（UGREEN）'),
+      h(Tag, { tone: connected ? 'ok' : null }, connected ? '已连接' : '未连接'),
+      connected ? h('span', { className: 'dc-hint' }, `账号 ${status.username || username} · ${status.endpoint === 'remote' ? '远程访问' : '局域网访问'}`) : null),
+    h('div', { className: 'dc-hint' }, '绿联云账号用于订阅自动同步、手动同步以及上传媒体文件到 NAS。密码仅保存在本机数据目录（尽量加密存储），不会回显。'),
+    h(Field, { label: '账号' },
+      h('input', { className: 'dc-input', value: username, onChange: (e) => setUsername(e.target.value), placeholder: '绿联云注册账号（手机号 / 邮箱）', spellCheck: false })),
+    h(Field, { label: '密码', hint: hasPassword ? '已保存密码；留空保持不变，填写则更新。' : '账号对应的登录密码。' },
+      h('input', { className: 'dc-input', type: 'password', value: password, onChange: (e) => setPassword(e.target.value), placeholder: hasPassword ? '••••••••（已保存，留空不改）' : '请输入密码', autoComplete: 'off', spellCheck: false })),
+    h('div', { className: 'dc-row', style: { gap: 10, flexWrap: 'wrap', alignItems: 'flex-start' } },
+      h('div', { className: 'dc-grow', style: { minWidth: 220 } }, h(Field, { label: '局域网地址', hint: '例如 http://192.168.1.10:5000' },
+        h('input', { className: 'dc-input', value: local, onChange: (e) => setLocal(e.target.value), placeholder: 'http://192.168.1.10:5000', spellCheck: false }))),
+      h('div', { className: 'dc-grow', style: { minWidth: 220 } }, h(Field, { label: '远程地址', hint: '外网访问时使用，例如 https://xxx.ugdocker.com' },
+        h('input', { className: 'dc-input', value: remote, onChange: (e) => setRemote(e.target.value), placeholder: 'https://xxx.ugdocker.com', spellCheck: false })))),
+    h(Field, { label: '连接线路', hint: '局域网与远程地址至少填写一个；按下方选择的线路连接 NAS。' },
+      h('select', { className: 'dc-input dc-select', value: endpoint, onChange: (e) => setEndpoint(e.target.value) },
+        h('option', { value: 'local' }, '局域网'),
+        h('option', { value: 'remote' }, '远程'))),
+    h('div', { className: 'dc-row', style: { gap: 8, flexWrap: 'wrap' } },
+      h(Btn, { variant: 'primary', onClick: doSave, disabled: !!busy }, busy === 'save' ? h(Spinner, { label: '保存中' }) : '保存并登录'),
+      h(Btn, { onClick: doTest, disabled: !!busy }, busy === 'test' ? h(Spinner, { label: '测试中' }) : '测试连接'),
+      h(Btn, { variant: 'danger', onClick: doLogout, disabled: !!busy }, busy === 'logout' ? h(Spinner, { label: '退出中' }) : '退出登录')),
+    err ? h(Notice, { tone: 'error' }, err) : null,
+    status && !status.ok && status.error ? h(Notice, { tone: 'warn' }, status.error) : null)
+}
+
 export function SettingsPage({ settings, version, auth, notify, onSettingsChanged, onRefreshAuth, onRefreshSubs, tab: tabProp, onTabChange, engineProg, autoUpdateKey, onRefreshVersion, onAutoConsumed }) {
   const [localTab, setLocalTab] = React.useState('sub')
   const tab = tabProp || localTab
@@ -345,8 +449,7 @@ export function SettingsPage({ settings, version, auth, notify, onSettingsChange
         h('input', { className: 'dc-input', type: 'number', min: 5, max: 1440, step: 1, value: draft.subCheckInterval ?? 60, onChange: (e) => put({ subCheckInterval: e.target.value === '' ? '' : Number(e.target.value) }) })),
       h('div', { className: 'dc-row' },
         h(Btn, { variant: 'primary', onClick: saveSub, disabled: saving }, saving ? h(Spinner, null) : '保存'),
-        h('span', { className: 'dc-hint' }, '保存后立即生效。')),
-      h(Notice, null, '云同步与自动上传（绿联云）将在后续版本提供，当前版本的设置中不包含云同步配置。')),
+        h('span', { className: 'dc-hint' }, '保存后立即生效。'))),
 
     tab === 'account' && h('div', { className: 'dc-col', style: { gap: 12 } },
       h('div', { className: 'dc-card dc-col', style: { gap: 10 } },
@@ -369,9 +472,7 @@ export function SettingsPage({ settings, version, auth, notify, onSettingsChange
             h(Btn, { variant: 'primary', onClick: () => setQrOpen(true) }, '扫码登录'),
             h(Btn, { onClick: () => setCookieOpen(true) }, '导入浏览器 Cookie')),
         h('div', { className: 'dc-hint' }, '浏览器 Cookie 导入适合无法扫码时使用；Cookie 只保存在本机，不会上传或同步。')),
-      h('div', { className: 'dc-card dc-col', style: { gap: 8 } },
-        h('div', { className: 'dc-h3' }, '绿联云（UGREEN）'),
-        h(Notice, null, '绿联云同步、账号登录与自动上传将在后续版本提供。当前版本不需要配置绿联云账号。'))),
+      h(UgAccountCard, { notify, onChanged: () => { onRefreshSubs && onRefreshSubs() } })),
 
     tab === 'net' && h('div', { className: 'dc-card dc-col', style: { gap: 10 } },
       h('div', { className: 'dc-h3' }, '网络'),
