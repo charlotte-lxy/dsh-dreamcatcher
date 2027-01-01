@@ -1,4 +1,6 @@
 // dsh-dreamcatcher 宿主入口：注册 RPC 与 SSE 路由
+import http from 'node:http'
+import { randomBytes } from 'node:crypto'
 import { getApp, releaseApp } from './src/host/app.js'
 import * as ug from './src/host/ugreen.js'
 
@@ -60,7 +62,7 @@ function sendJson(res, status, body, extraHeaders) {
   }
 }
 
-export function createRpcHandler(app) {
+export function createRpcHandler(app, opts = {}) {
   return async function rpcHandler(req, res) {
     const method = String((req && req.method) || 'GET').toUpperCase()
     if (method !== 'POST') {
@@ -82,6 +84,14 @@ export function createRpcHandler(app) {
       return
     }
     let result
+    if (payload && payload.channel === 'media:base') {
+      let base = ''
+      try {
+        if (typeof opts.resolveMediaBase === 'function') base = await opts.resolveMediaBase(req)
+      } catch { base = '' }
+      sendJson(res, 200, { ok: true, result: { base: base || '' } })
+      return
+    }
     try {
       result = await app.rpc(payload)
     } catch (err) {
@@ -131,13 +141,31 @@ export function apply(ctx) {
   }
   activeRefs += 1
   const disposers = []
+  let closed = false
+  let mediaService = { base: '', close: () => {} }
+  const mediaReady = createMediaService(app).then((m) => {
+    if (closed) { try { m.close() } catch { /* ignore */ } return m }
+    mediaService = m
+    return m
+  })
+  const resolveMediaBase = async (req) => {
+    const host = String((req && req.headers && req.headers.host) || '').toLowerCase()
+    const hostname = host.replace(/:\d+$/, '')
+    const local = hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]' || hostname === '::1'
+    if (!local) return ''
+    const m = await mediaReady.catch(() => null)
+    return (m && m.base) || ''
+  }
   const cleanup = () => {
+    if (closed) return
+    closed = true
     for (const d of disposers.splice(0)) runDispose(d)
+    try { mediaService.close() } catch { /* ignore */ }
     activeRefs = Math.max(0, activeRefs - 1)
     if (activeRefs === 0) releaseApp()
   }
   try {
-    disposers.push(webServer.register({ kind: 'exact', path: RPC_PATH, handler: createRpcHandler(app) }))
+    disposers.push(webServer.register({ kind: 'exact', path: RPC_PATH, handler: createRpcHandler(app, { resolveMediaBase }) }))
     disposers.push(webServer.register({ kind: 'exact', path: EVENTS_PATH, handler: createEventsHandler(app) }))
     disposers.push(webServer.register({ kind: 'exact', path: STREAM_PATH, handler: createStreamHandler(app) }))
   } catch (err) {
@@ -148,6 +176,53 @@ export function apply(ctx) {
     ctx.effect(() => cleanup)
   }
   return { dispose: cleanup }
+}
+
+// 独立的本机媒体服务：桌面端页面经 dsh-app:// 协议转发时，转发层会剥离 Content-Length，
+// Chromium 拿不到完整长度就认为媒体不可寻址（seekable 只有 0），拖动进度条会闪回开头。
+// 这里用 127.0.0.1 的随机端口直接给页面提供流（带随机路径、只允许媒体流、开放 CORS），绕过该转发层。
+export function createMediaService(app) {
+  const secret = randomBytes(18).toString('hex')
+  const prefix = `/media/${secret}`
+  const streamHandler = createStreamHandler(app)
+  const server = http.createServer((req, res) => {
+    const cors = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+      'Access-Control-Allow-Headers': 'Range, Content-Type',
+      'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, Content-Type',
+    }
+    for (const k of Object.keys(cors)) {
+      try { res.setHeader(k, cors[k]) } catch { /* ignore */ }
+    }
+    if (String((req && req.method) || '').toUpperCase() === 'OPTIONS') {
+      res.writeHead(204, { 'Access-Control-Max-Age': '600' })
+      res.end()
+      return
+    }
+    let pathname = ''
+    try { pathname = new URL(String((req && req.url) || ''), 'http://localhost').pathname } catch { pathname = '' }
+    if (pathname !== `${prefix}/stream`) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('Not Found')
+      return
+    }
+    Promise.resolve(streamHandler(req, res)).catch(() => { try { res.destroy() } catch { /* ignore */ } })
+  })
+  return new Promise((resolve) => {
+    server.once('error', () => resolve({ base: '', close: () => {} }))
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address()
+      const port = addr && typeof addr === 'object' ? addr.port : 0
+      resolve({
+        base: port ? `http://127.0.0.1:${port}${prefix}` : '',
+        close: () => {
+          try { server.close() } catch { /* ignore */ }
+          try { if (typeof server.closeAllConnections === 'function') server.closeAllConnections() } catch { /* ignore */ }
+        },
+      })
+    })
+  })
 }
 
 // 绿联云媒体流：把 NAS 上的视频/音频/图片通过 GET /stream?path=... 转发给浏览器，支持 Range。

@@ -10,8 +10,13 @@ function useNotifyErr(notify) {
 }
 
 /** 资源获取：单资源解析下载 + B 站 UP 主视频列表批量下载。 */
-export function FetchPage({ notify, auth }) {
-  const [mode, setMode] = React.useState('single')
+export function FetchPage({ notify, auth, mode: modeProp, onModeChange }) {
+  const [modeState, setModeState] = React.useState('single')
+  const mode = modeProp === 'up' || modeProp === 'single' ? modeProp : modeState
+  const setMode = React.useCallback((m) => {
+    setModeState(m)
+    if (typeof onModeChange === 'function') onModeChange(m)
+  }, [onModeChange])
   const [history, setHistory] = React.useState({ single: [], up: [] })
   React.useEffect(() => {
     let alive = true

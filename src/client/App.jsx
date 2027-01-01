@@ -1,6 +1,6 @@
 'use strict'
 import * as React from 'react'
-import { rpc, subscribeEvents, errText, fmtSpeed } from './api.js'
+import { rpc, subscribeEvents, errText, fmtSpeed, setMediaBase } from './api.js'
 import { Spinner, Modal, Btn, SegTabs, Tag, Notice, Progress, TextInput, Checkbox, Field } from './ui.jsx'
 import { DreamCatcherIcon } from './icon.jsx'
 import { FetchPage } from './pages/FetchPage.jsx'
@@ -22,8 +22,29 @@ const NAV = [
   { id: 'settings', label: '设置' },
 ]
 
+function loadUi(key, fallback) {
+  try {
+    const v = window.localStorage.getItem(key)
+    return v == null ? fallback : v
+  } catch { return fallback }
+}
+
+function saveUi(key, value) {
+  try { window.localStorage.setItem(key, value) } catch { /* 隐私模式或配额不足时忽略 */ }
+}
+
 export function App() {
-  const [nav, setNav] = React.useState('fetch')
+  const [nav, setNavState] = React.useState(() => {
+    const saved = loadUi('dc.ui.nav.v1', 'fetch')
+    return NAV.some((n) => n.id === saved) ? saved : 'fetch'
+  })
+  const setNav = React.useCallback((id) => { setNavState(id); saveUi('dc.ui.nav.v1', id) }, [])
+  const [fetchMode, setFetchModeState] = React.useState(() => (loadUi('dc.ui.fetchmode.v1', 'single') === 'up' ? 'up' : 'single'))
+  const setFetchMode = React.useCallback((m) => {
+    const v = m === 'up' ? 'up' : 'single'
+    setFetchModeState(v)
+    saveUi('dc.ui.fetchmode.v1', v)
+  }, [])
   const [booting, setBooting] = React.useState(true)
   const [bootErr, setBootErr] = React.useState('')
   const [settings, setSettings] = React.useState(null)
@@ -81,7 +102,9 @@ export function App() {
   React.useEffect(() => {
     let alive = true
     const load = async () => {
-      const [s, t, sb, v, up] = await Promise.allSettled([
+      const mediaP = rpc('media:base').then((r) => { setMediaBase((r && r.base) || '') }).catch(() => { setMediaBase('') })
+      const [, s, t, sb, v, up] = await Promise.allSettled([
+        mediaP,
         rpc('settings:get'), rpc('tasks:list'), rpc('subs:list'), rpc('app:version'), rpc('uploads:list'),
       ])
       if (!alive) return
@@ -172,7 +195,7 @@ export function App() {
           ? h('div', { className: 'dc-page' }, h(Notice, { tone: 'error' }, `无法连接插件宿主：${bootErr}`),
             h('div', { className: 'dc-row' }, h(Btn, { onClick: () => window.location.reload() }, '重新加载')))
           : h(React.Fragment, null,
-            nav === 'fetch' && h(FetchPage, { settings, tasks, notify, auth }),
+            nav === 'fetch' && h(FetchPage, { settings, tasks, notify, auth, mode: fetchMode, onModeChange: setFetchMode }),
             nav === 'subs' && h(SubsPage, { subs, settings, notify, auth, reloadSubs, doneTick, tasks, onOpenSettings: (key) => { setSubSettingsKey(key); setDialog('subSettings') } }),
             nav === 'files' && h(FilesPage, { notify, filesTick }),
             nav === 'cloud' && h(CloudFiles, { notify }),

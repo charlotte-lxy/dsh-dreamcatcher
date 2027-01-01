@@ -2,9 +2,22 @@
 /** 客户端与宿主之间的同源 HTTP 桥：RPC（POST JSON）与事件（SSE）。 */
 export const PREFIX = '/api/dsh-dreamcatcher'
 
+let mediaBase = ''
+
+/** 设置本机独立媒体服务的基址；传空字符串表示回退同源路由（远程访问 DSH 时使用）。 */
+export function setMediaBase(base) {
+  mediaBase = typeof base === 'string' ? base.replace(/\/+$/, '') : ''
+}
+
+/** 当前使用的本机媒体基址，未启用独立媒体服务时为空字符串。 */
+export function getMediaBase() {
+  return mediaBase
+}
+
 /** 绿联云视频流地址：/stream?path=... 支持 Range，可直接作为 <video src> 使用。 */
 export function streamUrl(path) {
-  return `${PREFIX}/stream?path=${encodeURIComponent(String(path || ''))}`
+  const base = mediaBase || PREFIX
+  return `${base}/stream?path=${encodeURIComponent(String(path || ''))}`
 }
 
 export async function rpc(channel, args = {}) {

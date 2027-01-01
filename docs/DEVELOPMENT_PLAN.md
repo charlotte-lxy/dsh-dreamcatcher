@@ -241,6 +241,13 @@ dsh-dreamcatcher/
 - **验证**：`node scripts/build-client.mjs`（client.js 193.4kb）、`node --check client.js`、`node scripts/self-test.mjs`（0.2.12）、`node src/host/selftest.mjs`（31 组）、`node src/host/filetags.selftest.mjs`（25 组）通过；无头 Chrome + CDP 测试（`.probe/seek-run.mjs` + `.probe/serve-seek.mjs`，本地 HTTP 驱动真实 `createStreamHandler` 访问真实 NAS）：单预览 seek ~900ms；canvas 缩略图 8 个未暂停时 seek 3775ms；预览打开后取消缩略图任务 seek 1208ms，`currentTime` 865.02→865.83 继续播放且无缩略图残留请求。
 - **说明**：无头测试页面模拟缩略图与预览结构，未在真实 DSH 页面中人工操作播放器控件；缩略图结果只存于内存缓存（刷新页面后重新捕获）。
 
+### 9.17 桌面端媒体寻址修复、界面记忆与本地缓存（0.2.13，2027-01-01）
+- **问题**：用户反馈三点：「1、还是不太行我点击进度条指定位置时依然会闪回原先进度继续播放 2、每次我切回其他界面再切回捕梦网后，都会回到资源获取模块、单资源子模块上，能不能保留我预览的模块，在我再次打开页面时继续保持原先界面？ 3、视频缩略图、文件结构在本地缓存一下，不要每次打开文件列表都重新加载，加载核对文件结构的工作放在后台进行」。
+- **根因定位**：DSH 0.4.0-rc.2 桌面页运行在 `dsh-app://app`，主进程 `forwardWebRequest` 代理转发时删除 `content-length` 等响应头；用 Electron 44（Chromium 152）复刻协议做对照：`http` 与保留响应头的 `keep` 模式 seek 正常（`seekable [0, 2163.23]`，seek 865 成功）；`strip` 模式（删除 `Content-Length`）出现 `seekable [0, 0]`、`seeked@0.00` 并继续播放，复现用户现象。上一版只处理了缩略图连接占用，未覆盖该根因。
+- **修复**：`index.js` 新增 `createMediaService(app)`（`127.0.0.1:0` 独立 HTTP 服务、`/media/<36hex>/stream` 随机路径、CORS `Access-Control-Allow-Origin: *` 与 expose headers、OPTIONS 204、其余 404、Range 透传），`apply()` 启动并在 cleanup 中关闭；`createRpcHandler(app, opts)` 新增 `media:base`，仅当请求 Host 为 `127.0.0.1` / `localhost` / `[::1]` 时返回媒体基址，远程访问返回空串走同源路由；`src/client/api.js` 新增 `setMediaBase/getMediaBase`，`streamUrl()` 优先使用媒体基址（CloudFiles 预览/缩略图与 CloudVideo 共用）；`App.jsx` 启动时 `await rpc('media:base')`；缩略图离屏 `<video>` 增加 `crossOrigin='anonymous'`。界面记忆：`App.jsx` 持久化 `dc.ui.nav.v1`、`dc.ui.fetchmode.v1`，`FetchPage.jsx` 的 `mode` 改为受控。缓存：新增 `src/client/cloud-cache.js`（目录缓存 `dc.clouddir.v1:<path>`、上次目录、筛选、IndexedDB `dreamcatcher-media-cache/thumbs` 最多 400 条、键 `path|size|mtime`），`CloudFiles.jsx` 先展示缓存再后台 `ugreen:listDir` 核对，失败保留缓存并提示。
+- **验证**：`client.js` 201.7kb；`node --check index.js`、`node --check client.js`、`node scripts/self-test.mjs`（0.2.13）、`node src/host/selftest.mjs`（31 组）、`node src/host/filetags.selftest.mjs`（25 组）通过；`.probe/media-base-test.mjs` 11 项断言全部通过；`.probe/cache-test.mjs`（无头 Chrome CDP）17 项缓存断言全部通过；Electron 协议对照实验（`.probe/e-proto/`）与 `media` 模式（`dsh-app://app` 页面加载 `http://127.0.0.1:<port>/media/<secret>/stream`）：`seekable [0, 2163.227733]`，`seeking@865` 后 `seeked@865`（t=4755ms，约 1.15s），随后 866.39 → 867.06 继续播放，跨源缩略图抓帧成功（15399 字符 dataURL）。
+- **说明**：媒体地址仅对本机 Host 下发；若从远端浏览器访问 DSH Web 仍使用同源 `/api/dsh-dreamcatcher/stream`（该链路的 Content-Length 由 DSH Web 的正常转发保留）。缓存为浏览器本地数据；视频缩略图与文件结构在文件变化后由后台核对自动更新。尚未在真实 DSH 桌面窗口中人工操作验证。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。

@@ -2,6 +2,10 @@
 import * as React from 'react'
 import { rpc, errText, fmtSize, fmtTime, streamUrl } from '../api.js'
 import { Btn, SegTabs, Spinner, Notice, Modal, Empty } from '../ui.jsx'
+import {
+  readDirCache, writeDirCache, readLastDir, writeLastDir, readCloudFilter, writeCloudFilter,
+  thumbKeyOf, getThumb, putThumb,
+} from '../cloud-cache.js'
 
 const h = React.createElement
 
@@ -39,13 +43,13 @@ function crumbsOf(p) {
 // 浏览器同源连接池，导致播放时拖动进度条发出的新 Range 请求排队、迟迟跳不过去。
 const THUMB_CONCURRENCY = 2
 const THUMB_CACHE_MAX = 160
-const videoThumbs = new Map() // path -> dataURL | null(失败)
+const videoThumbs = new Map() // cacheKey -> dataURL | null(失败)
 const thumbQueue = []
 let thumbsActive = 0
 
-function rememberThumb(path, value) {
-  if (videoThumbs.has(path)) videoThumbs.delete(path)
-  videoThumbs.set(path, value)
+function rememberThumb(cacheKey, value) {
+  if (videoThumbs.has(cacheKey)) videoThumbs.delete(cacheKey)
+  videoThumbs.set(cacheKey, value)
   while (videoThumbs.size > THUMB_CACHE_MAX) videoThumbs.delete(videoThumbs.keys().next().value)
 }
 
@@ -61,7 +65,7 @@ function pumpThumbs() {
   }
 }
 
-function requestVideoThumb(path, src) {
+function requestVideoThumb(cacheKey, src) {
   let cancelled = false
   let abortActive = null
   const item = {
@@ -74,6 +78,7 @@ function requestVideoThumb(path, src) {
       video.muted = true
       video.playsInline = true
       video.preload = 'metadata'
+      video.crossOrigin = 'anonymous' // 独立媒体服务跨源提供流，抓帧需要 CORS 模式
       video.tabIndex = -1
       video.setAttribute('aria-hidden', 'true')
       function finish(value) {
@@ -87,7 +92,7 @@ function requestVideoThumb(path, src) {
         video.removeEventListener('error', onError)
         video.removeAttribute('src')
         try { video.load() } catch (e) { /* ignore */ }
-        if (!cancelled && value) rememberThumb(path, value)
+        if (!cancelled && value) rememberThumb(cacheKey, value)
         resolve(value)
       }
       function draw() {
@@ -137,8 +142,10 @@ function requestVideoThumb(path, src) {
   }
 }
 
-// 缩略图：图片直接用流地址懒加载；视频用 canvas 首帧图；音频与其他类型用图标兜底。
-function Thumb({ kind, path, name, paused }) {
+// 缩略图：图片直接用流地址懒加载；视频优先用内存/IndexedDB 中缓存的首帧图，再不行就现场抓帧；
+// 音频与其他类型用图标兜底。
+function Thumb({ kind, path, name, paused, cacheKey }) {
+  const key = cacheKey || path
   const [bad, setBad] = React.useState(false)
   const [phase, setPhase] = React.useState('pending') // 视频：pending | ok | failed
   const [poster, setPoster] = React.useState('')
@@ -148,19 +155,34 @@ function Thumb({ kind, path, name, paused }) {
     setBad(false)
     if (kind !== 'video') return undefined
     if (paused) return undefined // 预览打开时暂停缩略图：取消排队与正在捕获的任务，把连接和带宽让给播放器
-    const cached = videoThumbs.get(path) // undefined=未缓存，null=失败，字符串=首帧图
+    const cached = videoThumbs.get(key) // undefined=未缓存，null=失败，字符串=首帧图
     if (cached) { setPoster(cached); setPhase('ok'); return undefined }
     if (cached === null) { setPoster(''); setPhase('failed'); return undefined }
     setPoster('')
     setPhase('pending')
-    const req = requestVideoThumb(path, src)
     let alive = true
-    req.promise.then((value) => {
+    let pending = null
+    getThumb(key).then((stored) => {
       if (!alive) return
-      if (value) { setPoster(value); setPhase('ok') } else setPhase('failed')
-    })
-    return () => { alive = false; req.cancel() }
-  }, [kind, path, src, paused])
+      if (stored) {
+        rememberThumb(key, stored)
+        setPoster(stored)
+        setPhase('ok')
+        return
+      }
+      const req = requestVideoThumb(key, src)
+      pending = req
+      req.promise.then((value) => {
+        if (!alive) return
+        if (value) {
+          putThumb(key, value).catch(() => {})
+          setPoster(value)
+          setPhase('ok')
+        } else setPhase('failed')
+      })
+    }).catch(() => { if (alive) setPhase('failed') })
+    return () => { alive = false; if (pending) pending.cancel() }
+  }, [kind, path, src, paused, key])
 
   if (kind === 'image' && !bad) {
     return h('img', {
@@ -219,30 +241,52 @@ function PreviewDialog({ viewing, onClose }) {
         : null))
 }
 
-// 云文件：浏览绿联云上的文件夹与文件，图片/视频显示缩略图，支持在线查看视频、音频、图片。
+// 云文件：浏览绿联云上的文件夹与文件。目录结构与视频缩略图缓存在本机浏览器：进入页面先显示缓存，
+// 同时在后台向 NAS 核对最新目录结构；上次浏览的目录与筛选条件会被记住。
 export function CloudFiles({ notify }) {
-  const [cur, setCur] = React.useState('/volume1')
+  const [cur, setCur] = React.useState(() => readLastDir() || '/volume1')
   const [dirs, setDirs] = React.useState([])
   const [files, setFiles] = React.useState([])
-  const [loading, setLoading] = React.useState(false)
+  const [loading, setLoading] = React.useState(true)
+  const [refreshing, setRefreshing] = React.useState(false)
+  const [fromCache, setFromCache] = React.useState(false)
+  const [cacheTs, setCacheTs] = React.useState(0)
   const [err, setErr] = React.useState('')
-  const [filter, setFilter] = React.useState('all')
+  const [filter, setFilter] = React.useState(() => readCloudFilter())
   const [kw, setKw] = React.useState('')
   const [viewing, setViewing] = React.useState(null)
+  const seqRef = React.useRef(0)
 
   const load = React.useCallback(async (p) => {
-    setLoading(true); setErr('')
+    const cached = readDirCache(p)
+    const seq = ++seqRef.current
+    setErr('')
+    setCur(p)
+    if (cached) {
+      setDirs(cached.dirs); setFiles(cached.files); setCacheTs(cached.ts); setFromCache(true); setLoading(false)
+    } else {
+      setDirs([]); setFiles([]); setCacheTs(0); setFromCache(false); setLoading(true)
+    }
+    setRefreshing(true)
     try {
       const res = await rpc('ugreen:listDir', { path: p })
-      setCur(res && res.path ? res.path : p)
-      setDirs((res && res.dirs) || [])
-      setFiles((res && res.files) || [])
+      if (seq !== seqRef.current) return
+      const nextDirs = (res && Array.isArray(res.dirs)) ? res.dirs : []
+      const nextFiles = (res && Array.isArray(res.files)) ? res.files : []
+      const ts = writeDirCache(p, nextDirs, nextFiles)
+      setDirs(nextDirs); setFiles(nextFiles); setFromCache(false); setCacheTs(ts || Date.now())
     } catch (e) {
-      setErr(errText(e)); setDirs([]); setFiles([])
-    } finally { setLoading(false) }
+      if (seq !== seqRef.current) return
+      if (cached) setErr(`后台核对失败，当前显示的是本地缓存：${errText(e)}`)
+      else { setErr(errText(e)); setDirs([]); setFiles([]) }
+    } finally {
+      if (seq === seqRef.current) { setRefreshing(false); setLoading(false) }
+    }
   }, [])
 
-  React.useEffect(() => { load('/volume1') }, [load])
+  // 仅在进入云文件页时加载上次目录：先回放本地缓存，再后台核对
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  React.useEffect(() => { load(cur) }, [])
 
   const counts = React.useMemo(() => {
     const c = { video: 0, audio: 0, image: 0, other: 0 }
@@ -258,20 +302,32 @@ export function CloudFiles({ notify }) {
   const openDir = (p) => {
     if (!p) return
     setKw('')
-    setFilter('all')
     setViewing(null)
+    writeLastDir(p)
     load(p)
   }
+
+  const changeFilter = (v) => {
+    setFilter(v)
+    writeCloudFilter(v)
+  }
+
+  const statusText = refreshing
+    ? '后台核对中…'
+    : fromCache
+      ? `本地缓存 · ${cacheTs ? fmtTime(cacheTs) : '尚未核对'}`
+      : cacheTs ? `已同步 · ${fmtTime(cacheTs)}` : ''
 
   return h('div', { className: 'dc-col', style: { gap: 10 } },
     h('div', { className: 'dc-row', style: { gap: 8, flexWrap: 'wrap' } },
       h('div', { className: 'dc-h2' }, '云文件'),
       h('span', { className: 'dc-hint' }, `${dirs.length} 个文件夹 · ${files.length} 个文件`),
+      statusText ? h('span', { className: 'dc-hint', title: '目录结构会缓存在本机浏览器，后台核对最新内容' }, statusText) : null,
       h('span', { className: 'dc-grow' }),
-      h(Btn, { size: 'sm', onClick: () => load(cur), disabled: loading }, loading ? '刷新中…' : '刷新')),
+      h(Btn, { size: 'sm', onClick: () => load(cur), disabled: refreshing }, refreshing ? '核对中…' : '刷新')),
     h('div', { className: 'dc-card' },
       h('div', { className: 'dc-row', style: { gap: 8, flexWrap: 'wrap' } },
-        h(Btn, { size: 'sm', onClick: () => load(parentOf(cur)), disabled: loading || cur === '/volume1' }, '← 上一级'),
+        h(Btn, { size: 'sm', onClick: () => openDir(parentOf(cur)), disabled: loading || cur === '/volume1' }, '← 上一级'),
         h('div', { className: 'dc-cf-crumbs' }, crumbs.map((c, i) => h(React.Fragment, { key: c.path },
           i ? h('span', { className: 'dc-hint' }, '/') : null,
           h('button', {
@@ -285,7 +341,7 @@ export function CloudFiles({ notify }) {
         })),
       h('div', { className: 'dc-row', style: { gap: 8, marginTop: 10, flexWrap: 'wrap' } },
         h(SegTabs, {
-          value: filter, onChange: setFilter, size: 'sm',
+          value: filter, onChange: changeFilter, size: 'sm',
           options: [
             { value: 'all', label: '全部', count: files.length },
             { value: 'video', label: '视频', count: counts.video },
@@ -314,7 +370,7 @@ export function CloudFiles({ notify }) {
                 key: 'f:' + (f.path || f.name), type: 'button', className: 'dc-cf-tile',
                 title: f.path || f.name, onClick: () => setViewing({ file: f, kind }),
               },
-                h('div', { className: 'dc-cf-thumb-wrap' }, h(Thumb, { kind, path: f.path, name: f.name, paused: !!viewing })),
+                h('div', { className: 'dc-cf-thumb-wrap' }, h(Thumb, { kind, path: f.path, name: f.name, paused: !!viewing, cacheKey: thumbKeyOf(f) })),
                 h('div', { className: 'dc-cf-tile-name' }, f.name || '未命名'),
                 h('div', { className: 'dc-cf-tile-sub' },
                   h('span', null, KIND_LABEL[kind]),
@@ -323,6 +379,6 @@ export function CloudFiles({ notify }) {
             }))
           : h(Empty, null, q || filter !== 'all' ? '没有匹配的文件或文件夹' : '此目录下没有子文件夹或文件'),
       err && !loading ? h('div', { className: 'dc-row', style: { marginTop: 10 } }, h(Btn, { onClick: () => load(cur) }, '重试读取')) : null),
-    h(Notice, null, '浏览绿联云上的文件夹与文件：图片、视频会显示缩略图，点击文件即可在线查看（视频、音频、图片）。请先在「设置 → 账号」中登录绿联云。'),
+    h(Notice, null, '浏览绿联云上的文件夹与文件：图片、视频会显示缩略图，点击文件即可在线查看（视频、音频、图片）。目录结构和视频缩略图会缓存在本机浏览器里，再次打开时先显示本地缓存并在后台核对最新内容。请先在「设置 → 账号」中登录绿联云。'),
     viewing ? h(PreviewDialog, { viewing, onClose: () => setViewing(null) }) : null)
 }

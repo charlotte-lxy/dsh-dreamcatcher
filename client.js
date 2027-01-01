@@ -54,8 +54,13 @@ var __dshDreamCatcherClient = (() => {
 
   // src/client/api.js
   var PREFIX = "/api/dsh-dreamcatcher";
+  var mediaBase = "";
+  function setMediaBase(base) {
+    mediaBase = typeof base === "string" ? base.replace(/\/+$/, "") : "";
+  }
   function streamUrl(path) {
-    return `${PREFIX}/stream?path=${encodeURIComponent(String(path || ""))}`;
+    const base = mediaBase || PREFIX;
+    return `${base}/stream?path=${encodeURIComponent(String(path || ""))}`;
   }
   async function rpc(channel, args = {}) {
     const res = await fetch(`${PREFIX}/rpc`, {
@@ -308,8 +313,13 @@ var __dshDreamCatcherClient = (() => {
   function useNotifyErr(notify) {
     return React3.useCallback((e) => notify(errText(e), "error"), [notify]);
   }
-  function FetchPage({ notify, auth }) {
-    const [mode, setMode] = React3.useState("single");
+  function FetchPage({ notify, auth, mode: modeProp, onModeChange }) {
+    const [modeState, setModeState] = React3.useState("single");
+    const mode = modeProp === "up" || modeProp === "single" ? modeProp : modeState;
+    const setMode = React3.useCallback((m) => {
+      setModeState(m);
+      if (typeof onModeChange === "function") onModeChange(m);
+    }, [onModeChange]);
     const [history, setHistory] = React3.useState({ single: [], up: [] });
     React3.useEffect(() => {
       let alive = true;
@@ -1730,6 +1740,173 @@ var __dshDreamCatcherClient = (() => {
 
   // src/client/pages/CloudFiles.jsx
   var React7 = __toESM(__require("react"), 1);
+
+  // src/client/cloud-cache.js
+  var DIR_PREFIX = "dc.clouddir.v1:";
+  var LAST_DIR_KEY = "dc.cloudfiles.lastdir.v1";
+  var FILTER_KEY = "dc.cloudfiles.filter.v1";
+  var DB_NAME = "dreamcatcher-media-cache";
+  var DB_VERSION = 1;
+  var STORE = "thumbs";
+  var THUMB_LIMIT = 400;
+  function ls() {
+    try {
+      return window.localStorage;
+    } catch {
+      return null;
+    }
+  }
+  function readLastDir() {
+    const s = ls();
+    if (!s) return "";
+    try {
+      return s.getItem(LAST_DIR_KEY) || "";
+    } catch {
+      return "";
+    }
+  }
+  function writeLastDir(p) {
+    const s = ls();
+    if (!s) return;
+    try {
+      s.setItem(LAST_DIR_KEY, String(p || ""));
+    } catch {
+    }
+  }
+  function readCloudFilter() {
+    const s = ls();
+    if (!s) return "all";
+    try {
+      const v = s.getItem(FILTER_KEY);
+      return v === "video" || v === "audio" || v === "image" || v === "other" ? v : "all";
+    } catch {
+      return "all";
+    }
+  }
+  function writeCloudFilter(f) {
+    const s = ls();
+    if (!s) return;
+    try {
+      s.setItem(FILTER_KEY, String(f || "all"));
+    } catch {
+    }
+  }
+  function readDirCache(path) {
+    const s = ls();
+    if (!s) return null;
+    try {
+      const raw = s.getItem(DIR_PREFIX + path);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (!data || !Array.isArray(data.dirs) || !Array.isArray(data.files)) return null;
+      return { dirs: data.dirs, files: data.files, ts: Number(data.ts) || 0 };
+    } catch {
+      return null;
+    }
+  }
+  function writeDirCache(path, dirs, files) {
+    const s = ls();
+    if (!s) return 0;
+    const ts = Date.now();
+    try {
+      s.setItem(DIR_PREFIX + path, JSON.stringify({ ts, dirs: dirs || [], files: files || [] }));
+      return ts;
+    } catch {
+      return 0;
+    }
+  }
+  function thumbKeyOf(file) {
+    return `${file && file.path || ""}|${Number(file && file.size || 0)}|${Number(file && file.mtime || 0)}`;
+  }
+  var dbPromise = null;
+  function openDb() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve) => {
+      try {
+        if (typeof indexedDB === "undefined") {
+          resolve(null);
+          return;
+        }
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+    return dbPromise;
+  }
+  async function getThumb(key) {
+    const db = await openDb();
+    if (!db) return "";
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE, "readonly");
+        const req = tx.objectStore(STORE).get(key);
+        req.onsuccess = () => {
+          const raw = req.result;
+          const v = raw && typeof raw === "object" ? raw.dataUrl : raw;
+          resolve(typeof v === "string" && v.startsWith("data:image/") ? v : "");
+        };
+        req.onerror = () => resolve("");
+      } catch {
+        resolve("");
+      }
+    });
+  }
+  async function putThumb(key, dataUrl) {
+    const db = await openDb();
+    if (!db) return;
+    try {
+      const tx = db.transaction(STORE, "readwrite");
+      const st = tx.objectStore(STORE);
+      st.put({ dataUrl, ts: Date.now() }, key);
+      tx.oncomplete = () => {
+        pruneThumbs(db).catch(() => {
+        });
+      };
+    } catch {
+    }
+  }
+  function pruneThumbs(db) {
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE, "readwrite");
+        const st = tx.objectStore(STORE);
+        const cnt = st.count();
+        cnt.onsuccess = () => {
+          const count = cnt.result;
+          if (count <= THUMB_LIMIT) {
+            resolve();
+            return;
+          }
+          const all = st.getAll();
+          const keys = st.getAllKeys();
+          keys.onsuccess = () => {
+            try {
+              const rows = (all.result || []).map((v, i) => ({ key: keys.result[i], ts: v && v.ts || 0 }));
+              rows.sort((a, b) => a.ts - b.ts);
+              const remove = Math.max(0, count - Math.floor(THUMB_LIMIT * 0.8));
+              for (const r of rows.slice(0, remove)) st.delete(r.key);
+            } catch {
+            }
+            resolve();
+          };
+          keys.onerror = () => resolve();
+        };
+        cnt.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  // src/client/pages/CloudFiles.jsx
   var h7 = React7.createElement;
   var VIDEO_RE2 = /\.(mp4|m4v|mov|webm|mkv|avi|ts|flv)$/i;
   var AUDIO_RE2 = /\.(mp3|m4a|flac|wav|aac|ogg|opus)$/i;
@@ -1759,9 +1936,9 @@ var __dshDreamCatcherClient = (() => {
   var videoThumbs = /* @__PURE__ */ new Map();
   var thumbQueue = [];
   var thumbsActive = 0;
-  function rememberThumb(path, value) {
-    if (videoThumbs.has(path)) videoThumbs.delete(path);
-    videoThumbs.set(path, value);
+  function rememberThumb(cacheKey, value) {
+    if (videoThumbs.has(cacheKey)) videoThumbs.delete(cacheKey);
+    videoThumbs.set(cacheKey, value);
     while (videoThumbs.size > THUMB_CACHE_MAX) videoThumbs.delete(videoThumbs.keys().next().value);
   }
   function pumpThumbs() {
@@ -1778,7 +1955,7 @@ var __dshDreamCatcherClient = (() => {
       });
     }
   }
-  function requestVideoThumb(path, src) {
+  function requestVideoThumb(cacheKey, src) {
     let cancelled = false;
     let abortActive = null;
     const item = {
@@ -1792,6 +1969,7 @@ var __dshDreamCatcherClient = (() => {
         video.muted = true;
         video.playsInline = true;
         video.preload = "metadata";
+        video.crossOrigin = "anonymous";
         video.tabIndex = -1;
         video.setAttribute("aria-hidden", "true");
         function finish(value) {
@@ -1808,7 +1986,7 @@ var __dshDreamCatcherClient = (() => {
             video.load();
           } catch (e) {
           }
-          if (!cancelled && value) rememberThumb(path, value);
+          if (!cancelled && value) rememberThumb(cacheKey, value);
           resolve(value);
         }
         function draw() {
@@ -1861,7 +2039,8 @@ var __dshDreamCatcherClient = (() => {
       }
     };
   }
-  function Thumb2({ kind, path, name, paused }) {
+  function Thumb2({ kind, path, name, paused, cacheKey }) {
+    const key = cacheKey || path;
     const [bad, setBad] = React7.useState(false);
     const [phase, setPhase] = React7.useState("pending");
     const [poster, setPoster] = React7.useState("");
@@ -1870,7 +2049,7 @@ var __dshDreamCatcherClient = (() => {
       setBad(false);
       if (kind !== "video") return void 0;
       if (paused) return void 0;
-      const cached = videoThumbs.get(path);
+      const cached = videoThumbs.get(key);
       if (cached) {
         setPoster(cached);
         setPhase("ok");
@@ -1883,20 +2062,35 @@ var __dshDreamCatcherClient = (() => {
       }
       setPoster("");
       setPhase("pending");
-      const req = requestVideoThumb(path, src);
       let alive = true;
-      req.promise.then((value) => {
+      let pending = null;
+      getThumb(key).then((stored) => {
         if (!alive) return;
-        if (value) {
-          setPoster(value);
+        if (stored) {
+          rememberThumb(key, stored);
+          setPoster(stored);
           setPhase("ok");
-        } else setPhase("failed");
+          return;
+        }
+        const req = requestVideoThumb(key, src);
+        pending = req;
+        req.promise.then((value) => {
+          if (!alive) return;
+          if (value) {
+            putThumb(key, value).catch(() => {
+            });
+            setPoster(value);
+            setPhase("ok");
+          } else setPhase("failed");
+        });
+      }).catch(() => {
+        if (alive) setPhase("failed");
       });
       return () => {
         alive = false;
-        req.cancel();
+        if (pending) pending.cancel();
       };
-    }, [kind, path, src, paused]);
+    }, [kind, path, src, paused, key]);
     if (kind === "image" && !bad) {
       return h7("img", {
         className: "dc-cf-thumb",
@@ -1984,33 +2178,65 @@ var __dshDreamCatcherClient = (() => {
     );
   }
   function CloudFiles({ notify }) {
-    const [cur, setCur] = React7.useState("/volume1");
+    const [cur, setCur] = React7.useState(() => readLastDir() || "/volume1");
     const [dirs, setDirs] = React7.useState([]);
     const [files, setFiles] = React7.useState([]);
-    const [loading, setLoading] = React7.useState(false);
+    const [loading, setLoading] = React7.useState(true);
+    const [refreshing, setRefreshing] = React7.useState(false);
+    const [fromCache, setFromCache] = React7.useState(false);
+    const [cacheTs, setCacheTs] = React7.useState(0);
     const [err, setErr] = React7.useState("");
-    const [filter, setFilter] = React7.useState("all");
+    const [filter, setFilter] = React7.useState(() => readCloudFilter());
     const [kw, setKw] = React7.useState("");
     const [viewing, setViewing] = React7.useState(null);
+    const seqRef = React7.useRef(0);
     const load = React7.useCallback(async (p) => {
-      setLoading(true);
+      const cached = readDirCache(p);
+      const seq = ++seqRef.current;
       setErr("");
-      try {
-        const res = await rpc("ugreen:listDir", { path: p });
-        setCur(res && res.path ? res.path : p);
-        setDirs(res && res.dirs || []);
-        setFiles(res && res.files || []);
-      } catch (e) {
-        setErr(errText(e));
+      setCur(p);
+      if (cached) {
+        setDirs(cached.dirs);
+        setFiles(cached.files);
+        setCacheTs(cached.ts);
+        setFromCache(true);
+        setLoading(false);
+      } else {
         setDirs([]);
         setFiles([]);
+        setCacheTs(0);
+        setFromCache(false);
+        setLoading(true);
+      }
+      setRefreshing(true);
+      try {
+        const res = await rpc("ugreen:listDir", { path: p });
+        if (seq !== seqRef.current) return;
+        const nextDirs = res && Array.isArray(res.dirs) ? res.dirs : [];
+        const nextFiles = res && Array.isArray(res.files) ? res.files : [];
+        const ts = writeDirCache(p, nextDirs, nextFiles);
+        setDirs(nextDirs);
+        setFiles(nextFiles);
+        setFromCache(false);
+        setCacheTs(ts || Date.now());
+      } catch (e) {
+        if (seq !== seqRef.current) return;
+        if (cached) setErr(`后台核对失败，当前显示的是本地缓存：${errText(e)}`);
+        else {
+          setErr(errText(e));
+          setDirs([]);
+          setFiles([]);
+        }
       } finally {
-        setLoading(false);
+        if (seq === seqRef.current) {
+          setRefreshing(false);
+          setLoading(false);
+        }
       }
     }, []);
     React7.useEffect(() => {
-      load("/volume1");
-    }, [load]);
+      load(cur);
+    }, []);
     const counts = React7.useMemo(() => {
       const c = { video: 0, audio: 0, image: 0, other: 0 };
       for (const f of files) c[kindOf(f.name)] += 1;
@@ -2023,10 +2249,15 @@ var __dshDreamCatcherClient = (() => {
     const openDir = (p) => {
       if (!p) return;
       setKw("");
-      setFilter("all");
       setViewing(null);
+      writeLastDir(p);
       load(p);
     };
+    const changeFilter = (v) => {
+      setFilter(v);
+      writeCloudFilter(v);
+    };
+    const statusText = refreshing ? "后台核对中…" : fromCache ? `本地缓存 · ${cacheTs ? fmtTime(cacheTs) : "尚未核对"}` : cacheTs ? `已同步 · ${fmtTime(cacheTs)}` : "";
     return h7(
       "div",
       { className: "dc-col", style: { gap: 10 } },
@@ -2035,8 +2266,9 @@ var __dshDreamCatcherClient = (() => {
         { className: "dc-row", style: { gap: 8, flexWrap: "wrap" } },
         h7("div", { className: "dc-h2" }, "云文件"),
         h7("span", { className: "dc-hint" }, `${dirs.length} 个文件夹 · ${files.length} 个文件`),
+        statusText ? h7("span", { className: "dc-hint", title: "目录结构会缓存在本机浏览器，后台核对最新内容" }, statusText) : null,
         h7("span", { className: "dc-grow" }),
-        h7(Btn, { size: "sm", onClick: () => load(cur), disabled: loading }, loading ? "刷新中…" : "刷新")
+        h7(Btn, { size: "sm", onClick: () => load(cur), disabled: refreshing }, refreshing ? "核对中…" : "刷新")
       ),
       h7(
         "div",
@@ -2044,7 +2276,7 @@ var __dshDreamCatcherClient = (() => {
         h7(
           "div",
           { className: "dc-row", style: { gap: 8, flexWrap: "wrap" } },
-          h7(Btn, { size: "sm", onClick: () => load(parentOf(cur)), disabled: loading || cur === "/volume1" }, "← 上一级"),
+          h7(Btn, { size: "sm", onClick: () => openDir(parentOf(cur)), disabled: loading || cur === "/volume1" }, "← 上一级"),
           h7("div", { className: "dc-cf-crumbs" }, crumbs.map((c, i) => h7(
             React7.Fragment,
             { key: c.path },
@@ -2073,7 +2305,7 @@ var __dshDreamCatcherClient = (() => {
           { className: "dc-row", style: { gap: 8, marginTop: 10, flexWrap: "wrap" } },
           h7(SegTabs, {
             value: filter,
-            onChange: setFilter,
+            onChange: changeFilter,
             size: "sm",
             options: [
               { value: "all", label: "全部", count: files.length },
@@ -2114,7 +2346,7 @@ var __dshDreamCatcherClient = (() => {
                 title: f.path || f.name,
                 onClick: () => setViewing({ file: f, kind })
               },
-              h7("div", { className: "dc-cf-thumb-wrap" }, h7(Thumb2, { kind, path: f.path, name: f.name, paused: !!viewing })),
+              h7("div", { className: "dc-cf-thumb-wrap" }, h7(Thumb2, { kind, path: f.path, name: f.name, paused: !!viewing, cacheKey: thumbKeyOf(f) })),
               h7("div", { className: "dc-cf-tile-name" }, f.name || "未命名"),
               h7(
                 "div",
@@ -2128,7 +2360,7 @@ var __dshDreamCatcherClient = (() => {
         ) : h7(Empty, null, q || filter !== "all" ? "没有匹配的文件或文件夹" : "此目录下没有子文件夹或文件"),
         err && !loading ? h7("div", { className: "dc-row", style: { marginTop: 10 } }, h7(Btn, { onClick: () => load(cur) }, "重试读取")) : null
       ),
-      h7(Notice, null, "浏览绿联云上的文件夹与文件：图片、视频会显示缩略图，点击文件即可在线查看（视频、音频、图片）。请先在「设置 → 账号」中登录绿联云。"),
+      h7(Notice, null, "浏览绿联云上的文件夹与文件：图片、视频会显示缩略图，点击文件即可在线查看（视频、音频、图片）。目录结构和视频缩略图会缓存在本机浏览器里，再次打开时先显示本地缓存并在后台核对最新内容。请先在「设置 → 账号」中登录绿联云。"),
       viewing ? h7(PreviewDialog, { viewing, onClose: () => setViewing(null) }) : null
     );
   }
@@ -3795,8 +4027,35 @@ var __dshDreamCatcherClient = (() => {
     { id: "filetags", label: "共享标签" },
     { id: "settings", label: "设置" }
   ];
+  function loadUi(key, fallback) {
+    try {
+      const v = window.localStorage.getItem(key);
+      return v == null ? fallback : v;
+    } catch {
+      return fallback;
+    }
+  }
+  function saveUi(key, value) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+    }
+  }
   function App() {
-    const [nav, setNav] = React11.useState("fetch");
+    const [nav, setNavState] = React11.useState(() => {
+      const saved = loadUi("dc.ui.nav.v1", "fetch");
+      return NAV.some((n) => n.id === saved) ? saved : "fetch";
+    });
+    const setNav = React11.useCallback((id) => {
+      setNavState(id);
+      saveUi("dc.ui.nav.v1", id);
+    }, []);
+    const [fetchMode, setFetchModeState] = React11.useState(() => loadUi("dc.ui.fetchmode.v1", "single") === "up" ? "up" : "single");
+    const setFetchMode = React11.useCallback((m) => {
+      const v = m === "up" ? "up" : "single";
+      setFetchModeState(v);
+      saveUi("dc.ui.fetchmode.v1", v);
+    }, []);
     const [booting, setBooting] = React11.useState(true);
     const [bootErr, setBootErr] = React11.useState("");
     const [settings, setSettings] = React11.useState(null);
@@ -3853,7 +4112,13 @@ var __dshDreamCatcherClient = (() => {
     React11.useEffect(() => {
       let alive = true;
       const load = async () => {
-        const [s, t, sb, v, up] = await Promise.allSettled([
+        const mediaP = rpc("media:base").then((r) => {
+          setMediaBase(r && r.base || "");
+        }).catch(() => {
+          setMediaBase("");
+        });
+        const [, s, t, sb, v, up] = await Promise.allSettled([
+          mediaP,
           rpc("settings:get"),
           rpc("tasks:list"),
           rpc("subs:list"),
@@ -3970,7 +4235,7 @@ var __dshDreamCatcherClient = (() => {
         ) : h11(
           React11.Fragment,
           null,
-          nav === "fetch" && h11(FetchPage, { settings, tasks, notify, auth }),
+          nav === "fetch" && h11(FetchPage, { settings, tasks, notify, auth, mode: fetchMode, onModeChange: setFetchMode }),
           nav === "subs" && h11(SubsPage, { subs, settings, notify, auth, reloadSubs, doneTick, tasks, onOpenSettings: (key) => {
             setSubSettingsKey(key);
             setDialog("subSettings");
