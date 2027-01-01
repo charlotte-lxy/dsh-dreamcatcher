@@ -3535,7 +3535,10 @@ var __dshDreamCatcherClient = (() => {
         setUsername(cfg.username || "");
         setLocal(cfg.local || "");
         setRemote(cfg.remote || "");
-        setEndpoint(cfg.endpoint === "remote" ? "remote" : "local");
+        const ep = cfg.endpoint === "remote" ? "remote" : "local";
+        const epAddr = (ep === "remote" ? cfg.remote || "" : cfg.local || "").trim();
+        const otherAddr = (ep === "remote" ? cfg.local || "" : cfg.remote || "").trim();
+        setEndpoint(epAddr || !otherAddr ? ep : ep === "remote" ? "local" : "remote");
       } catch (e) {
         setErr(errText(e));
       } finally {
@@ -3551,8 +3554,9 @@ var __dshDreamCatcherClient = (() => {
         notify("请填写绿联云账号", "error");
         return;
       }
-      if (!local.trim() && !remote.trim()) {
-        notify("局域网地址与远程地址至少填写一个", "error");
+      const addr = endpoint === "remote" ? remote.trim() : local.trim();
+      if (!addr) {
+        notify(endpoint === "remote" ? "请填写绿联云远程地址" : "请填写绿联云局域网地址", "error");
         return;
       }
       setBusy("save");
@@ -3637,22 +3641,8 @@ var __dshDreamCatcherClient = (() => {
         h10("input", { className: "dc-input", type: "password", value: password, onChange: (e) => setPassword(e.target.value), placeholder: hasPassword ? "••••••••（已保存，留空不改）" : "请输入密码", autoComplete: "off", spellCheck: false })
       ),
       h10(
-        "div",
-        { className: "dc-row", style: { gap: 10, flexWrap: "wrap", alignItems: "flex-start" } },
-        h10("div", { className: "dc-grow", style: { minWidth: 220 } }, h10(
-          Field,
-          { label: "局域网地址", hint: "例如 http://192.168.1.10:5000" },
-          h10("input", { className: "dc-input", value: local, onChange: (e) => setLocal(e.target.value), placeholder: "http://192.168.1.10:5000", spellCheck: false })
-        )),
-        h10("div", { className: "dc-grow", style: { minWidth: 220 } }, h10(
-          Field,
-          { label: "远程地址", hint: "外网访问时使用，例如 https://xxx.ugdocker.com" },
-          h10("input", { className: "dc-input", value: remote, onChange: (e) => setRemote(e.target.value), placeholder: "https://xxx.ugdocker.com", spellCheck: false })
-        ))
-      ),
-      h10(
         Field,
-        { label: "连接线路", hint: "局域网与远程地址至少填写一个；按下方选择的线路连接 NAS。" },
+        { label: "连接线路", hint: "先选择连接 NAS 使用的线路，再填写对应线路的地址。" },
         h10(
           "select",
           { className: "dc-input dc-select", value: endpoint, onChange: (e) => setEndpoint(e.target.value) },
@@ -3660,12 +3650,29 @@ var __dshDreamCatcherClient = (() => {
           h10("option", { value: "remote" }, "远程")
         )
       ),
+      endpoint === "remote" ? h10(
+        "div",
+        { className: "dc-row", style: { gap: 10, flexWrap: "wrap", alignItems: "flex-start" } },
+        h10("div", { className: "dc-grow", style: { minWidth: 220 } }, h10(
+          Field,
+          { label: "远程地址", hint: "外网访问时使用，例如 https://xxx.ugdocker.com" },
+          h10("input", { className: "dc-input", value: remote, onChange: (e) => setRemote(e.target.value), placeholder: "https://xxx.ugdocker.com", spellCheck: false })
+        ))
+      ) : h10(
+        "div",
+        { className: "dc-row", style: { gap: 10, flexWrap: "wrap", alignItems: "flex-start" } },
+        h10("div", { className: "dc-grow", style: { minWidth: 220 } }, h10(
+          Field,
+          { label: "局域网地址", hint: "例如 http://192.168.1.10:5000" },
+          h10("input", { className: "dc-input", value: local, onChange: (e) => setLocal(e.target.value), placeholder: "http://192.168.1.10:5000", spellCheck: false })
+        ))
+      ),
       h10(
         "div",
         { className: "dc-row", style: { gap: 8, flexWrap: "wrap" } },
         h10(Btn, { variant: "primary", onClick: doSave, disabled: !!busy }, busy === "save" ? h10(Spinner, { label: "保存中" }) : "保存并登录"),
-        h10(Btn, { onClick: doTest, disabled: !!busy }, busy === "test" ? h10(Spinner, { label: "测试中" }) : "测试连接"),
-        h10(Btn, { variant: "danger", onClick: doLogout, disabled: !!busy }, busy === "logout" ? h10(Spinner, { label: "退出中" }) : "退出登录")
+        connected ? h10(Btn, { onClick: doTest, disabled: !!busy }, busy === "test" ? h10(Spinner, { label: "测试中" }) : "测试连接") : null,
+        connected ? h10(Btn, { variant: "danger", onClick: doLogout, disabled: !!busy }, busy === "logout" ? h10(Spinner, { label: "退出中" }) : "退出登录") : null
       ),
       err ? h10(Notice, { tone: "error" }, err) : null,
       status && !status.ok && status.error ? h10(Notice, { tone: "warn" }, status.error) : null

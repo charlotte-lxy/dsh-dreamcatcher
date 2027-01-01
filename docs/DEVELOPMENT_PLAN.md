@@ -248,6 +248,11 @@ dsh-dreamcatcher/
 - **验证**：`client.js` 201.7kb；`node --check index.js`、`node --check client.js`、`node scripts/self-test.mjs`（0.2.13）、`node src/host/selftest.mjs`（31 组）、`node src/host/filetags.selftest.mjs`（25 组）通过；`.probe/media-base-test.mjs` 11 项断言全部通过；`.probe/cache-test.mjs`（无头 Chrome CDP）17 项缓存断言全部通过；Electron 协议对照实验（`.probe/e-proto/`）与 `media` 模式（`dsh-app://app` 页面加载 `http://127.0.0.1:<port>/media/<secret>/stream`）：`seekable [0, 2163.227733]`，`seeking@865` 后 `seeked@865`（t=4755ms，约 1.15s），随后 866.39 → 867.06 继续播放，跨源缩略图抓帧成功（15399 字符 dataURL）。
 - **说明**：媒体地址仅对本机 Host 下发；若从远端浏览器访问 DSH Web 仍使用同源 `/api/dsh-dreamcatcher/stream`（该链路的 Content-Length 由 DSH Web 的正常转发保留）。缓存为浏览器本地数据；视频缩略图与文件结构在文件变化后由后台核对自动更新。尚未在真实 DSH 桌面窗口中人工操作验证。
 
+### 9.18 绿联云账号卡片交互调整（0.2.14，2027-01-01）
+- **需求**：用户反馈「连接线路的下拉框在局域网地址和远程地址之前；先选择连接线路之后，下面再显示局域网地址或远程地址；开始没登录时不显示测试连接，而是在保存并登录之后，再出现测试连接以及退出登录」。
+- **实现**：`src/client/pages/SettingsPage.jsx` 的 `UgAccountCard`：连接线路字段移到地址字段之前；按 `endpoint` 只渲染对应的地址输入（`local` / `remote`）；`load()` 时若保存的线路地址为空而另一线路有地址，先显示有地址的线路；`doSave()` 按所选线路校验地址；按钮区始终有「保存并登录」，「测试连接」和「退出登录」仅在 `connected`（`status.ok` 为真）时渲染。后端 RPC 行为不变。
+- **验证**：`node scripts/build-client.mjs`（client.js 202.2kb）、`node --check index.js`、`node --check client.js`、`node scripts/self-test.mjs`（0.2.14）、`node src/host/selftest.mjs`（31 组）、`node src/host/filetags.selftest.mjs`（25 组）全部通过；编译产物 `client.js` 包含新的顺序与条件渲染逻辑。未在真实 DSH 窗口人工操作验证。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。

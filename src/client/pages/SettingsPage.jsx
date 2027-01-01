@@ -202,7 +202,11 @@ function UgAccountCard({ notify, onChanged }) {
       setUsername(cfg.username || '')
       setLocal(cfg.local || '')
       setRemote(cfg.remote || '')
-      setEndpoint(cfg.endpoint === 'remote' ? 'remote' : 'local')
+      const ep = cfg.endpoint === 'remote' ? 'remote' : 'local'
+      const epAddr = (ep === 'remote' ? (cfg.remote || '') : (cfg.local || '')).trim()
+      const otherAddr = (ep === 'remote' ? (cfg.local || '') : (cfg.remote || '')).trim()
+      // 所选线路没填地址但另一条线路有地址时，先显示有地址的那条线路
+      setEndpoint(epAddr || !otherAddr ? ep : (ep === 'remote' ? 'local' : 'remote'))
     } catch (e) { setErr(errText(e)) } finally { setLoaded(true) }
   }, [])
 
@@ -211,7 +215,8 @@ function UgAccountCard({ notify, onChanged }) {
   const doSave = async () => {
     if (busy) return
     if (!username.trim()) { notify('请填写绿联云账号', 'error'); return }
-    if (!local.trim() && !remote.trim()) { notify('局域网地址与远程地址至少填写一个', 'error'); return }
+    const addr = endpoint === 'remote' ? remote.trim() : local.trim()
+    if (!addr) { notify(endpoint === 'remote' ? '请填写绿联云远程地址' : '请填写绿联云局域网地址', 'error'); return }
     setBusy('save')
     setErr('')
     try {
@@ -268,19 +273,21 @@ function UgAccountCard({ notify, onChanged }) {
       h('input', { className: 'dc-input', value: username, onChange: (e) => setUsername(e.target.value), placeholder: '绿联云注册账号（手机号 / 邮箱）', spellCheck: false })),
     h(Field, { label: '密码', hint: hasPassword ? '已保存密码；留空保持不变，填写则更新。' : '账号对应的登录密码。' },
       h('input', { className: 'dc-input', type: 'password', value: password, onChange: (e) => setPassword(e.target.value), placeholder: hasPassword ? '••••••••（已保存，留空不改）' : '请输入密码', autoComplete: 'off', spellCheck: false })),
-    h('div', { className: 'dc-row', style: { gap: 10, flexWrap: 'wrap', alignItems: 'flex-start' } },
-      h('div', { className: 'dc-grow', style: { minWidth: 220 } }, h(Field, { label: '局域网地址', hint: '例如 http://192.168.1.10:5000' },
-        h('input', { className: 'dc-input', value: local, onChange: (e) => setLocal(e.target.value), placeholder: 'http://192.168.1.10:5000', spellCheck: false }))),
-      h('div', { className: 'dc-grow', style: { minWidth: 220 } }, h(Field, { label: '远程地址', hint: '外网访问时使用，例如 https://xxx.ugdocker.com' },
-        h('input', { className: 'dc-input', value: remote, onChange: (e) => setRemote(e.target.value), placeholder: 'https://xxx.ugdocker.com', spellCheck: false })))),
-    h(Field, { label: '连接线路', hint: '局域网与远程地址至少填写一个；按下方选择的线路连接 NAS。' },
+    h(Field, { label: '连接线路', hint: '先选择连接 NAS 使用的线路，再填写对应线路的地址。' },
       h('select', { className: 'dc-input dc-select', value: endpoint, onChange: (e) => setEndpoint(e.target.value) },
         h('option', { value: 'local' }, '局域网'),
         h('option', { value: 'remote' }, '远程'))),
+    endpoint === 'remote'
+      ? h('div', { className: 'dc-row', style: { gap: 10, flexWrap: 'wrap', alignItems: 'flex-start' } },
+        h('div', { className: 'dc-grow', style: { minWidth: 220 } }, h(Field, { label: '远程地址', hint: '外网访问时使用，例如 https://xxx.ugdocker.com' },
+          h('input', { className: 'dc-input', value: remote, onChange: (e) => setRemote(e.target.value), placeholder: 'https://xxx.ugdocker.com', spellCheck: false }))))
+      : h('div', { className: 'dc-row', style: { gap: 10, flexWrap: 'wrap', alignItems: 'flex-start' } },
+        h('div', { className: 'dc-grow', style: { minWidth: 220 } }, h(Field, { label: '局域网地址', hint: '例如 http://192.168.1.10:5000' },
+          h('input', { className: 'dc-input', value: local, onChange: (e) => setLocal(e.target.value), placeholder: 'http://192.168.1.10:5000', spellCheck: false })))),
     h('div', { className: 'dc-row', style: { gap: 8, flexWrap: 'wrap' } },
       h(Btn, { variant: 'primary', onClick: doSave, disabled: !!busy }, busy === 'save' ? h(Spinner, { label: '保存中' }) : '保存并登录'),
-      h(Btn, { onClick: doTest, disabled: !!busy }, busy === 'test' ? h(Spinner, { label: '测试中' }) : '测试连接'),
-      h(Btn, { variant: 'danger', onClick: doLogout, disabled: !!busy }, busy === 'logout' ? h(Spinner, { label: '退出中' }) : '退出登录')),
+      connected ? h(Btn, { onClick: doTest, disabled: !!busy }, busy === 'test' ? h(Spinner, { label: '测试中' }) : '测试连接') : null,
+      connected ? h(Btn, { variant: 'danger', onClick: doLogout, disabled: !!busy }, busy === 'logout' ? h(Spinner, { label: '退出中' }) : '退出登录') : null),
     err ? h(Notice, { tone: 'error' }, err) : null,
     status && !status.ok && status.error ? h(Notice, { tone: 'warn' }, status.error) : null)
 }
