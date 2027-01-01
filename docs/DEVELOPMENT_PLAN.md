@@ -223,6 +223,11 @@ dsh-dreamcatcher/
 - **客户端**：新增 `src/client/pages/FileTagsPage.jsx`（共享标签页）并接入 `App.jsx` 导航「共享标签」；支持配置共享标签目录/同步间隔/设备名、立即同步、重试待确认修改、创建/改名/改色/删除标签、给绿联云文件或目录附加/移除标签、查看全部标签分配。
 - **验证**：`node scripts/build-client.mjs`（client.js 174.1kb）、`node --check client.js`、`node scripts/self-test.mjs`（0.2.9）、`node src/host/selftest.mjs`（31 组）、`node src/host/filetags.selftest.mjs`（23 组）全部通过（绿联云接口为 mock）。真实 NAS 联调待执行：`/volume1/影音库/DreamCatcherTags/shared-tags.json` 目前是 M0 探针写入的测试内容，首次同步会按「文件损坏」处理，需要先删除或替换为合法空库。
 
+### 9.14 共享标签损坏文件重置（0.2.10，2027-01-01）
+- **背景**：真实 NAS 联调发现 `/volume1/影音库/DreamCatcherTags/shared-tags.json` 已是 M0 探针写入的测试内容（非合法标签库），0.2.9 的损坏保护会阻止同步，但界面只能导出不能恢复。
+- **实现**：`src/host/filetags.js` 新增 `resetCorrupt()`（先在本机数据目录备份损坏文本；用户确认后上传合法空库并校验读回；远端正常时返回 `alreadyValid: true` 且不改动文件）；`src/host/app.js` 新增 `filetags:reset` 频道；`src/client/pages/FileTagsPage.jsx` 在损坏状态显示「重置为空库」按钮与二次确认弹窗；`src/host/filetags.selftest.mjs` 增至 25 组断言。
+- **验证**：`node scripts/build-client.mjs`（client.js 175.9kb）、`node --check client.js`、`node scripts/self-test.mjs`（0.2.10）、`node src/host/selftest.mjs`（31 组）、`node src/host/filetags.selftest.mjs`（25 组）全部通过。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。

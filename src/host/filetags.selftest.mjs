@@ -368,6 +368,28 @@ assert.throws(() => svc.updateConfig({ dir: '/volume2/other' }), /\/volume1\//)
 assert.equal(svc.getConfig().dir, DIR, '非法配置不落盘')
 ok('updateConfig：非法目录被拒绝且旧配置保持')
 
+// 远端损坏后的重置：先备份，再用合法空库覆盖
+const goodBeforeReset = mock.remote[FILE]
+mock.remote[FILE] = '{broken for reset'
+await assert.rejects(svc.syncNow(), /损坏/)
+assert.equal(mock.remote[FILE], '{broken for reset', '同步报损坏后仍不覆盖远端')
+const resetRes = await svc.resetCorrupt()
+assert.equal(resetRes.alreadyValid, false)
+assert.ok(resetRes.backupPath && fs.existsSync(resetRes.backupPath))
+assert.equal(fs.readFileSync(resetRes.backupPath, 'utf8'), '{broken for reset')
+assert.equal(resetRes.state.sync.state, 'synced')
+assert.equal(resetRes.state.corrupt, false)
+assert.equal(parseStore(mock.remote[FILE]).tags.length, 0)
+assert.equal(parseStore(mock.remote[FILE]).assignments.length, 0)
+ok('resetCorrupt：备份损坏内容后用合法空库覆盖远端并同步成功')
+// 远端正常时 reset 不覆盖已有数据
+mock.remote[FILE] = goodBeforeReset
+st = await svc.syncNow()
+const again = await svc.resetCorrupt()
+assert.equal(again.alreadyValid, true)
+assert.equal(mock.remote[FILE], goodBeforeReset)
+ok('resetCorrupt：远端正常时不改动文件')
+
 assert.ok(events.length > 0)
 assert.equal(events[events.length - 1].sync.state, svc.getState().sync.state)
 ok('onState 回调随状态变化触发')

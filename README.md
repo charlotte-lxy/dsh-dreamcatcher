@@ -107,6 +107,8 @@ npm run test:host    # 宿主侧自检（不联网）
 
 0.2.9 新增「共享标签」页：在绿联云共享目录中建立共享标签文件 `shared-tags.json`，为文件或目录创建/改名/改色/删除标签并附加标签；修改通过 Revision 校验与冲突重读重放同步，未确认的修改会保留并可重试，远端文件损坏时停止同步且不覆盖。本功能完全在本插件内独立实现，不依赖已弃用的 dreamcatcher-dsh 插件。
 
+0.2.10 为「共享标签」补充损坏文件的恢复入口：若远端 `shared-tags.json` 已存在但不是合法标签库，界面会显示「导出损坏内容」与「重置为空库」；点「重置为空库」并确认后，先把损坏内容备份到本机数据目录，再用合法空标签库覆盖远端并校验读回。远端文件正常时不会改动。
+
 ## 上架 dsh-market 准备
 
 dsh-market 的插件列表来自精选仓库 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)：向它提交 PR，在 `data/plugins/` 新增一个 YAML 条目，合并后 dsh-market 通常会在一天内收录，之后就能在市场里搜到并一键安装。

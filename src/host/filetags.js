@@ -535,6 +535,73 @@ export class FileTagsService {
     return { path: file }
   }
 
+  // 远端共享标签文件损坏（或不是合法格式）时：先在本机备份损坏内容，再用合法空库覆盖远端。
+  // 远端文件正常时不做任何修改，只返回 alreadyValid。
+  resetCorrupt() {
+    return this._enqueue(async () => {
+      let cfg
+      try {
+        cfg = this._ensureReady()
+      } catch (err) {
+        this._sync = { ...this._sync, state: 'error', error: errText(err) }
+        this._emit()
+        throw err
+      }
+      this._sync = { ...this._sync, state: 'syncing', error: null }
+      this._emit()
+      try {
+        let backupPath = null
+        try {
+          const snap = await this._pullInternal(cfg)
+          this._store = snap.store
+          this._setOk()
+          this._emit()
+          return { state: this.getState(), backupPath: null, alreadyValid: true }
+        } catch (err) {
+          if (!(err && err.corrupt)) throw err
+          const text = String(err.text == null ? '' : err.text)
+          const file = path.join(this.paths.data, `shared-tags-corrupt-${Date.now()}.json`)
+          fs.writeFileSync(file, text, 'utf8')
+          backupPath = file
+        }
+        const fresh = emptyStore()
+        const tmpDir = fs.mkdtempSync(path.join(this.paths.tmp, 'ft-'))
+        try {
+          const local = path.join(tmpDir, cfg.fileName)
+          fs.writeFileSync(local, JSON.stringify(fresh, null, 2) + '\n', 'utf8')
+          await this.ug.uploadFile(this.paths, local, cfg.dir)
+        } finally {
+          try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { /* 清理失败无影响 */ }
+        }
+        let ok = false
+        let lastErr = null
+        for (let i = 0; i < VERIFY_RETRIES; i++) {
+          await sleep(i === 0 ? WAIT_BEFORE_VERIFY_MS : VERIFY_RETRY_MS)
+          try {
+            const check = await this._pullInternal(cfg)
+            if (canonicalJson(check.store) === canonicalJson(fresh)) {
+              ok = true
+              this._store = check.store
+              break
+            }
+            lastErr = new Error('重置后的共享标签文件校验不一致')
+          } catch (err) {
+            if (err && err.corrupt) throw err
+            lastErr = err
+          }
+        }
+        if (!ok) throw lastErr || new Error('重置后的共享标签文件未能读回')
+        this._setOk()
+        this._emit()
+        return { state: this.getState(), backupPath, alreadyValid: false }
+      } catch (err) {
+        this._sync = { ...this._sync, state: 'error', error: errText(err) }
+        this._emit()
+        throw new Error(errText(err))
+      }
+    })
+  }
+
   // 外部（例如「设置」里的 settings:set）改动了 sharedTags 配置时作废旧快照
   reset() {
     this._store = null

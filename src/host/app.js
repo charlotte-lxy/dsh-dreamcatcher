@@ -31,7 +31,7 @@ const CHANNELS = new Set([
   'files:list', 'tags:tagAll', 'files:trash',
   'engine:update', 'update:check', 'folders:list',
   'history:list', 'history:add', 'history:remove',
-  'filetags:get', 'filetags:sync', 'filetags:saveConfig', 'filetags:mutate', 'filetags:retry', 'filetags:exportCorrupt',
+  'filetags:get', 'filetags:sync', 'filetags:saveConfig', 'filetags:mutate', 'filetags:retry', 'filetags:exportCorrupt', 'filetags:reset',
 ])
 
 export function detectSite(input) {
@@ -702,6 +702,7 @@ export class App {
       case 'filetags:mutate': return await this.fileTags.mutate(args && args.op !== undefined ? args.op : args)
       case 'filetags:retry': return await this.fileTags.retryPending()
       case 'filetags:exportCorrupt': return this.fileTags.exportCorrupt()
+      case 'filetags:reset': return await this.fileTags.resetCorrupt()
       default:
         throw new Error('未知频道：' + String(channel))
     }

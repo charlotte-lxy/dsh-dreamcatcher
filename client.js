@@ -2300,6 +2300,7 @@ var __dshDreamCatcherClient = (() => {
     const [delTag, setDelTag] = React8.useState(null);
     const [attachId, setAttachId] = React8.useState("");
     const [err, setErr] = React8.useState("");
+    const [confirmReset, setConfirmReset] = React8.useState(false);
     const syncForm = React8.useCallback((s) => {
       if (!s || !s.config) return;
       setForm({ enabled: !!s.config.enabled, dir: s.config.dir || "", fileName: s.config.fileName || "shared-tags.json", syncIntervalSec: s.config.syncIntervalSec || 60, deviceName: s.config.deviceName || "" });
@@ -2392,6 +2393,21 @@ var __dshDreamCatcherClient = (() => {
       }
     };
     const mutate = (op, okMsg) => run("mutate", () => rpc("filetags:mutate", { op }), okMsg);
+    const doReset = async () => {
+      setConfirmReset(false);
+      setBusy("reset");
+      try {
+        const res = await rpc("filetags:reset");
+        if (res && res.state) setSt(res.state);
+        if (res && res.alreadyValid) notify("远端共享标签文件正常，已重新同步");
+        else if (res && res.backupPath) notify(`远端已重置为空标签库，原损坏内容已备份到：${res.backupPath}`);
+        else notify("远端已重置为空标签库");
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setBusy("");
+      }
+    };
     const createTag = async () => {
       const name = newName.trim();
       if (!name) return notify("请输入标签名称", "error");
@@ -2468,7 +2484,8 @@ var __dshDreamCatcherClient = (() => {
           h8("span", { className: "dc-grow" }),
           h8(Btn, { variant: "primary", size: "sm", disabled: syncing || syncState === "syncing" || !config.enabled || !config.dir || !st.configured, onClick: syncNow }, syncing || syncState === "syncing" ? h8(Spinner, { label: "同步中…" }) : "立即同步"),
           st.pending ? h8(Btn, { size: "sm", disabled: busy === "mutate" || syncing, onClick: () => run("mutate", () => rpc("filetags:retry"), "待重试的修改已重试") }, busy === "mutate" ? h8(Spinner, { label: "重试中…" }) : "重试待确认修改") : null,
-          corrupt ? h8(Btn, { size: "sm", onClick: () => run("corrupt", () => rpc("filetags:exportCorrupt"), "已导出损坏文件内容") }, "导出损坏内容") : null
+          corrupt ? h8(Btn, { size: "sm", onClick: () => run("corrupt", () => rpc("filetags:exportCorrupt"), "已导出损坏文件内容") }, "导出损坏内容") : null,
+          corrupt ? h8(Btn, { size: "sm", variant: "danger", disabled: busy === "reset" || syncing, onClick: () => setConfirmReset(true) }, busy === "reset" ? h8(Spinner, { label: "重置中…" }) : "重置为空库") : null
         )
       ),
       h8(
@@ -2639,7 +2656,23 @@ var __dshDreamCatcherClient = (() => {
           h8(Btn, { onClick: () => setDelTag(null) }, "取消"),
           h8(Btn, { variant: "danger", disabled: busy === "mutate", onClick: () => removeTag(delTag) }, busy === "mutate" ? h8(Spinner, { label: "删除中…" }) : "确认删除")
         )
-      }, h8("div", { className: "dc-hint" }, "删除会同时移除这个标签在所有文件/目录上的分配，并写入共享标签库；已同步到其它电脑后不可恢复。")) : null
+      }, h8("div", { className: "dc-hint" }, "删除会同时移除这个标签在所有文件/目录上的分配，并写入共享标签库；已同步到其它电脑后不可恢复。")) : null,
+      confirmReset ? h8(Modal, {
+        title: "用空标签库重置共享标签文件？",
+        onClose: () => setConfirmReset(false),
+        width: 480,
+        footer: h8(
+          React8.Fragment,
+          null,
+          h8(Btn, { onClick: () => setConfirmReset(false) }, "取消"),
+          h8(Btn, { variant: "danger", disabled: busy === "reset", onClick: doReset }, busy === "reset" ? h8(Spinner, { label: "重置中…" }) : "确认重置")
+        )
+      }, h8(
+        "div",
+        { className: "dc-col", style: { gap: 8 } },
+        h8("div", null, "将先把本机读到的损坏内容备份到数据目录，然后用一个合法的空标签库覆盖绿联云上的共享标签文件，之后可继续使用。"),
+        h8("div", { className: "dc-hint" }, "如果损坏文件里有需要保留的标签，请先点「导出损坏内容」并手工修复后再重置。")
+      )) : null
     );
   }
 
