@@ -540,13 +540,25 @@ function openHttpsStream(urlStr, { method = 'GET', headers = {}, timeout = 12000
 // 打开绿联云文件的下载流（支持 Range）。返回 { status, headers, stream }，stream 为尚未消费的上游响应对象，
 // 调用方负责把 stream 通过 pipe 转发给 HTTP 响应，并在客户端断开时销毁它。
 // token 过期（业务码 1010/1114）时清空本地会话并重试一次。
+const STREAM_MIME = {
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska',
+  avi: 'video/x-msvideo', ts: 'video/mp2t', flv: 'video/x-flv',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', flac: 'audio/flac', wav: 'audio/wav', aac: 'audio/aac', ogg: 'audio/ogg', opus: 'audio/ogg',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', avif: 'image/avif',
+}
+const STREAM_EXT_RE = /\.(mp4|m4v|mov|webm|mkv|avi|ts|flv|mp3|m4a|flac|wav|aac|ogg|opus|jpg|jpeg|png|gif|webp|bmp|avif)$/i
+// 根据扩展名返回浏览器可用的媒体 MIME；未知类型返回空字符串。
+export function mediaMime(remotePath) {
+  const m = /\.([A-Za-z0-9]{1,8})$/.exec(String(remotePath || ''))
+  return m ? (STREAM_MIME[m[1].toLowerCase()] || '') : ''
+}
 export async function openFileStream(paths, remotePath, { method = 'GET', range, retry = true } = {}) {
   const p = String(remotePath || '').trim()
   if (!p.startsWith('/')) throw new Error('文件路径无效')
   if (p === '/volume1' || p.endsWith('/')) throw new Error('只能选择具体文件，不能选择目录')
   const baseName = p.slice(p.lastIndexOf('/') + 1)
-  if (!baseName || !/\.(mp4|m4v|mov|webm|mkv|avi|ts|flv|mp3|m4a|flac|wav|aac|ogg|opus)$/i.test(baseName)) {
-    throw new Error('只能选择具体的视频或音频文件')
+  if (!baseName || !STREAM_EXT_RE.test(baseName)) {
+    throw new Error('只能选择具体的视频、音频或图片文件')
   }
   const cfg = getConfig(paths)
   const base = baseUrl(cfg)

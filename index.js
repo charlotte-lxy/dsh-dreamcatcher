@@ -150,7 +150,7 @@ export function apply(ctx) {
   return { dispose: cleanup }
 }
 
-// 绿联云视频流：把 NAS 上的文件通过 GET /stream?path=... 转发给浏览器 <video>，支持 Range。
+// 绿联云媒体流：把 NAS 上的视频/音频/图片通过 GET /stream?path=... 转发给浏览器，支持 Range。
 export function createStreamHandler(app) {
   return async function streamHandler(req, res) {
     const method = String((req && req.method) || 'GET').toUpperCase()
@@ -187,6 +187,10 @@ export function createStreamHandler(app) {
       const headers = {}
       for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
         if (up.headers && up.headers[k] !== undefined) headers[k] = up.headers[k]
+      }
+      const mime = typeof ug.mediaMime === 'function' ? ug.mediaMime(file) : ''
+      if (!headers['content-type'] || /application\/octet-stream|text\/plain/i.test(String(headers['content-type']))) {
+        if (mime) headers['content-type'] = mime
       }
       if (!headers['content-type']) headers['content-type'] = 'application/octet-stream'
       if (!headers['accept-ranges']) headers['accept-ranges'] = 'bytes'

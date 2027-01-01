@@ -228,6 +228,12 @@ dsh-dreamcatcher/
 - **实现**：`src/host/filetags.js` 新增 `resetCorrupt()`（先在本机数据目录备份损坏文本；用户确认后上传合法空库并校验读回；远端正常时返回 `alreadyValid: true` 且不改动文件）；`src/host/app.js` 新增 `filetags:reset` 频道；`src/client/pages/FileTagsPage.jsx` 在损坏状态显示「重置为空库」按钮与二次确认弹窗；`src/host/filetags.selftest.mjs` 增至 25 组断言。
 - **验证**：`node scripts/build-client.mjs`（client.js 175.9kb）、`node --check client.js`、`node scripts/self-test.mjs`（0.2.10）、`node src/host/selftest.mjs`（31 组）、`node src/host/filetags.selftest.mjs`（25 组）全部通过。
 
+### 9.15 绿联云文件管理（0.2.11，2027-01-01）
+- **需求**：用户要求「然后我还需要一个绿联云文件管理模块，可以预览文件夹和文件、展示文件缩略图、支持在线查看视频、音频、图片」。
+- **实现**：新增 `src/client/pages/CloudFiles.jsx`（「云文件」页：面包屑/上一级/当前目录搜索/类型筛选，网格卡片，图片缩略图懒加载、视频首帧缩略图 + 播放角标、音频与其他类型图标兜底，点击文件弹出在线查看弹窗；非媒体类型显示文件信息与不支持提示）；`src/client/App.jsx` 导航新增 `{ id: 'cloud', label: '云文件' }` 并挂载页面；`src/client/styles.js` 增加 `.dc-cf-*` 样式；`src/host/ugreen.js` 的 `openFileStream` 白名单加入 `jpg|jpeg|png|gif|webp|bmp|avif` 并新增 `mediaMime()`（video/audio/image MIME 映射）；`index.js` 的流路由在上游 MIME 缺失或为 octet-stream/plain 时用 `mediaMime(file)` 兜底。
+- **验证**：`node scripts/build-client.mjs`（client.js 189.2kb）、`node --check client.js`、`node scripts/self-test.mjs`（0.2.11）、`node src/host/selftest.mjs`（31 组）、`node src/host/filetags.selftest.mjs`（25 组）全部通过；真实 NAS 探针：`/volume1/好康的/视频/二次元/3D/kamihikoki_mmd/哔哩哔哩 (゜-゜)つロ 干杯~-bilibili.png`、`/volume1/好康的/视频/三次元/枫花恋/IPX-291/IPX-291 .jpg`、`/volume1/好康的/视频/三次元/枫花恋/IPX-305/IPX-305 .jpg` 的 `openFileStream(range bytes=0-0)` 返回 206 与正确 `image/png` / `image/jpeg`；mp4 与 mp3 仍返回 206。
+- **说明**：页面交互与缩略图在 DSH 浏览器内的实际渲染待人工刷新后确认；视频缩略图依赖浏览器对 `<video preload="metadata" src="...#t=0.5">` 的首帧显示，失败时回退为类型图标。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。
