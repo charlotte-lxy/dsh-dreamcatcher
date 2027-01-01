@@ -217,6 +217,12 @@ dsh-dreamcatcher/
 - **验证**：`node scripts/build-client.mjs`（client.js 150.1kb）、`node --check client.js`、`node scripts/self-test.mjs`（version 0.2.8）、`node src/host/selftest.mjs`（31 组断言）全部通过；真实 NAS 探针：HEAD → 200（`video/mp4`，`content-length: 8753641238`，`accept-ranges: bytes`）、`Range: bytes=1000-1999` → 206（`content-range: bytes 1000-1999/8753641238`，1000 字节，文件头正确）、目录 `/volume1/影音库` → 502「只能选择具体的视频或音频文件」、不存在文件 → 502、POST → 405。
 - **范围**：仅绿联云；B 站/YouTube/Hanime 的站内播放暂不实现。
 
+### 9.13 共享文件标签（0.2.9，2027-01-01）
+- **需求**：用户要求继续实现绿联云相关功能，并明确 dreamcatcher-dsh 是已弃用项目、不要依赖它，只在本插件内独立实现；共享文件标签的设计参考 `D:/DreamCatcherDSH/SHARED_FILE_TAGS_PLAN.md` 的思路，但代码全部在本仓库独立实现。
+- **宿主**：新增 `src/host/filetags.js`（共享标签模型 `{ schema, version, revision, tags, assignments, deviceNames }`，导出 `parseStore/validateStore/applyOperation/FileTagsService`，通过 `ugreen.listDir/ensureDir/uploadFile` 读写共享目录；Revision 校验 + 冲突重读重放 + 最多 3 次重试；pending 持久化、损坏保护）；`src/host/app.js` 新增 `filetags:get/saveConfig/sync/retry/mutate/exportCorrupt` 频道与 `filetags:state` 部署；`src/host/store.js` 新增 `sharedTags` 配置；`src/host/selftest.mjs` 路由断言同步为 3 条。
+- **客户端**：新增 `src/client/pages/FileTagsPage.jsx`（共享标签页）并接入 `App.jsx` 导航「共享标签」；支持配置共享标签目录/同步间隔/设备名、立即同步、重试待确认修改、创建/改名/改色/删除标签、给绿联云文件或目录附加/移除标签、查看全部标签分配。
+- **验证**：`node scripts/build-client.mjs`（client.js 174.1kb）、`node --check client.js`、`node scripts/self-test.mjs`（0.2.9）、`node src/host/selftest.mjs`（31 组）、`node src/host/filetags.selftest.mjs`（23 组）全部通过（绿联云接口为 mock）。真实 NAS 联调待执行：`/volume1/影音库/DreamCatcherTags/shared-tags.json` 目前是 M0 探针写入的测试内容，首次同步会按「文件损坏」处理，需要先删除或替换为合法空库。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。

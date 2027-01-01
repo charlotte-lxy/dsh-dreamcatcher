@@ -1,0 +1,379 @@
+// 共享文件标签：纯逻辑与 FileTagsService 同步行为测试（使用内存模拟的绿联云，不访问网络）
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { ensureDirs, loadSettings, applySettingsPatch, writeJsonAtomic } from './store.js'
+import {
+  SHARED_TAGS_SCHEMA, SHARED_TAGS_VERSION,
+  canonicalPath, normalizeTarget, emptyStore, validateStore, parseStore,
+  canonicalJson, applyOperation, FileTagsService,
+} from './filetags.js'
+
+const tmpHome = path.join(os.tmpdir(), 'dc-ft-selftest-' + crypto.randomBytes(4).toString('hex'))
+process.env.DSH_DREAMCATCHER_HOME = tmpHome
+
+let passed = 0
+// 进程保持器：FileTagsService 的等待定时器是 unref 的，独立脚本需要自己保持事件循环
+const keepAlive = setInterval(() => {}, 60000)
+function ok(name) {
+  passed++
+  console.log('  ✓ ' + name)
+}
+
+const A = { deviceId: 'pc-aaaa', deviceName: '电脑A' }
+const B = { deviceId: 'pc-bbbb', deviceName: '电脑B' }
+const T0 = Date.parse('2027-01-01T00:00:00Z')
+
+/* ---------------- 1. 路径与目标 ---------------- */
+assert.equal(canonicalPath('\\volume1\\影音库\\DreamCatcherTags\\'), '/volume1/影音库/DreamCatcherTags')
+assert.equal(canonicalPath('/volume1//影音库/影片A.mp4'), '/volume1/影音库/影片A.mp4')
+assert.equal(canonicalPath('/volume1'), '/volume1')
+assert.throws(() => canonicalPath(''), /不能为空/)
+assert.throws(() => canonicalPath('/volume2/x'), /\/volume1\//)
+assert.throws(() => canonicalPath('/volume1/../etc'), /不能包含/)
+assert.throws(() => canonicalPath('/volume1/./x'), /不能包含/)
+assert.throws(() => canonicalPath('relative/x'), /\/volume1\//)
+ok('canonicalPath：规范化反斜杠/多余斜杠/尾部斜杠，拒绝非 /volume1 与 . ..')
+
+assert.deepEqual(normalizeTarget({ kind: 'file', path: '/volume1/影音库/a.mp4', uid: 123 }), { kind: 'file', path: '/volume1/影音库/a.mp4', uid: null })
+assert.deepEqual(normalizeTarget({ kind: 'directory', path: '/volume1/影音库/子目录/' }), { kind: 'directory', path: '/volume1/影音库/子目录', uid: null })
+assert.throws(() => normalizeTarget({ kind: 'symlink', path: '/volume1/x' }), /目标类型无效/)
+ok('normalizeTarget：kind 校验，路径规范化，uid 统一为 null')
+
+/* ---------------- 2. 校验与解析 ---------------- */
+const s0 = emptyStore()
+assert.equal(s0.schema, SHARED_TAGS_SCHEMA)
+assert.equal(s0.version, SHARED_TAGS_VERSION)
+assert.equal(validateStore(s0).length, 0)
+assert.deepEqual(parseStore(JSON.stringify(s0)), s0)
+
+assert.ok(validateStore({ ...s0, schema: 'other' }).some((m) => /schema/.test(m)))
+assert.ok(validateStore({ ...s0, version: 2 }).some((m) => /版本/.test(m)))
+assert.ok(validateStore({ ...s0, revision: -1 }).some((m) => /revision/.test(m)))
+assert.ok(validateStore({ ...s0, tags: [{ id: 'tag_1', name: 'a', color: 'red', createdAt: '2027-01-01T00:00:00.000Z', createdBy: 'x' }] }).some((m) => /颜色/.test(m)))
+assert.ok(validateStore({ ...s0, assignments: [{ id: 'asg_1', tagId: 'nope', target: { kind: 'file', path: '/volume1/a' }, createdAt: '2027-01-01T00:00:00.000Z', createdBy: 'x' }] }).some((m) => /不存在的标签/.test(m)))
+assert.ok(validateStore({ ...s0, assignments: [{ id: 'asg_1', tagId: 't', target: { kind: 'file', path: '/volume1/a' }, createdAt: '2027-01-01T00:00:00.000Z', createdBy: 'x' }], tags: [{ id: 't', name: 'a', color: '#112233', createdAt: '2027-01-01T00:00:00.000Z', createdBy: 'x' }] }).length === 0)
+
+let corruptErr = null
+try { parseStore('{not json') } catch (err) { corruptErr = err }
+assert.ok(corruptErr && corruptErr.corrupt === true && corruptErr.text === '{not json')
+corruptErr = null
+try { parseStore(JSON.stringify({ ...s0, schema: 'bad' })) } catch (err) { corruptErr = err }
+assert.ok(corruptErr && corruptErr.corrupt === true && /schema/.test(corruptErr.message))
+corruptErr = null
+try { parseStore('') } catch (err) { corruptErr = err }
+assert.ok(corruptErr && corruptErr.corrupt === true)
+ok('parseStore/validateStore：缺字段、非法颜色、悬空分配、坏 JSON 均判为损坏并带原文')
+
+/* ---------------- 3. 纯逻辑操作 ---------------- */
+// createTag
+const s1 = applyOperation(s0, { type: 'createTag', name: '  经典  ', color: '#FF8800' }, A, T0)
+assert.equal(s0.revision, 0, '输入不得被修改')
+assert.equal(s1.revision, 1)
+assert.equal(s1.tags.length, 1)
+const tag1 = s1.tags[0]
+assert.ok(tag1.id.startsWith('tag_'))
+assert.equal(tag1.name, '经典')
+assert.equal(tag1.color, '#ff8800')
+assert.equal(tag1.createdBy, 'pc-aaaa')
+assert.equal(tag1.deletedAt, null)
+assert.equal(s1.deviceNames['pc-aaaa'], '电脑A')
+assert.equal(s1.updatedBy, 'pc-aaaa')
+assert.equal(s1.updatedAt, new Date(T0).toISOString())
+assert.equal(validateStore(s1).length, 0)
+
+assert.throws(() => applyOperation(s1, { type: 'createTag', name: '经典', color: '#000000' }, B, T0), /已存在同名标签/)
+assert.equal(applyOperation(s1, { type: 'createTag', name: '经典', color: '#FF8800' }, B, T0, { replay: true }), s1, '重放同色同名视为幂等')
+assert.throws(() => applyOperation(s1, { type: 'createTag', name: '经典', color: '#00ff00' }, B, T0, { replay: true }), /已存在同名标签/)
+assert.throws(() => applyOperation(s1, { type: 'createTag', name: '', color: '#000000' }, B, T0), /名称不能为空/)
+assert.throws(() => applyOperation(s1, { type: 'createTag', name: 'x'.repeat(41), color: '#000000' }, B, T0), /不能超过 40/)
+assert.throws(() => applyOperation(s1, { type: 'createTag', name: 'ok', color: 'red' }, B, T0), /颜色无效/)
+assert.throws(() => applyOperation(s1, { type: 'createTag', name: 'ok', color: '#000000' }, { deviceId: '' }, T0), /设备标识/)
+ok('createTag：规范化、revision/updatedAt/updatedBy/deviceNames、同名冲突与重放幂等')
+
+// 第二台设备添加标签
+const s2 = applyOperation(s1, { type: 'createTag', name: '待看', color: '#22C55E' }, B, T0 + 1000)
+assert.equal(s2.revision, 2)
+assert.equal(s2.updatedBy, 'pc-bbbb')
+assert.equal(s2.deviceNames['pc-bbbb'], '电脑B')
+assert.equal(s2.deviceNames['pc-aaaa'], '电脑A')
+const tag2 = s2.tags[1]
+assert.equal(tag2.name, '待看')
+
+// updateTag
+let s3 = applyOperation(s2, { type: 'updateTag', id: tag1.id, name: ' 收藏 ', color: '#123456' }, A, T0 + 2000)
+assert.equal(s3.tags[0].name, '收藏')
+assert.equal(s3.tags[0].color, '#123456')
+assert.equal(s3.tags[0].updatedAt, new Date(T0 + 2000).toISOString())
+assert.equal(s3.revision, 3)
+assert.equal(applyOperation(s3, { type: 'updateTag', id: tag1.id, name: '收藏', color: '#123456' }, B, T0 + 3000), s3, '无变化返回原引用')
+assert.throws(() => applyOperation(s3, { type: 'updateTag', id: tag1.id, name: '待看' }, B, T0 + 3000), /已存在同名标签/)
+assert.throws(() => applyOperation(s3, { type: 'updateTag', id: 'tag_missing', name: '新名' }, B, T0 + 3000), /不存在或已删除/)
+assert.equal(applyOperation(s3, { type: 'updateTag', id: 'tag_missing', name: '新名' }, B, T0 + 3000, { replay: true }), s3)
+ok('updateTag：改名/改色/重名冲突/无变化幂等')
+
+// attachTag
+const filePath = '/volume1/影音库/影片A.mp4'
+let s4 = applyOperation(s3, { type: 'attachTag', tagId: tag1.id, target: { kind: 'file', path: filePath } }, A, T0 + 4000)
+assert.equal(s4.revision, 4)
+assert.equal(s4.assignments.length, 1)
+const asg = s4.assignments[0]
+assert.ok(asg.id.startsWith('asg_'))
+assert.equal(asg.tagId, tag1.id)
+assert.equal(asg.createdBy, 'pc-aaaa')
+assert.deepEqual(asg.target, { kind: 'file', path: filePath, uid: null })
+assert.equal(validateStore(s4).length, 0)
+assert.equal(applyOperation(s4, { type: 'attachTag', tagId: tag1.id, target: { kind: 'file', path: '\\volume1\\影音库\\影片A.mp4' } }, B, T0 + 5000), s4, '同标签同文件重复附加幂等')
+s4 = applyOperation(s4, { type: 'attachTag', tagId: tag2.id, target: { kind: 'file', path: filePath } }, A, T0 + 6000)
+assert.equal(s4.assignments.length, 2)
+assert.equal(s4.revision, 5)
+s4 = applyOperation(s4, { type: 'attachTag', tagId: tag1.id, target: { kind: 'directory', path: '/volume1/影音库/子目录/' } }, A, T0 + 7000)
+assert.equal(s4.assignments.length, 3)
+assert.equal(s4.revision, 6)
+assert.throws(() => applyOperation(s4, { type: 'attachTag', tagId: 'tag_missing', target: { kind: 'file', path: filePath } }, A, T0 + 8000), /不存在或已删除/)
+ok('attachTag：文件/目录目标、重复附加幂等、悬空标签报错')
+
+// 重复分配校验
+const dupAssign = { ...s4, assignments: [...s4.assignments, { ...s4.assignments[0], id: 'asg_dup' }] }
+assert.ok(validateStore(dupAssign).some((m) => /重复标签分配/.test(m)))
+
+// detachTag
+const s5 = applyOperation(s4, { type: 'detachTag', tagId: tag1.id, target: { kind: 'file', path: filePath } }, B, T0 + 9000)
+assert.equal(s5.revision, 7)
+assert.ok(s5.assignments.find((a) => a.tagId === tag1.id && a.target.kind === 'file').deletedAt)
+assert.equal(applyOperation(s5, { type: 'detachTag', tagId: tag1.id, target: { kind: 'file', path: filePath } }, B, T0 + 9500), s5, '重复移除幂等')
+assert.equal(applyOperation(s5, { type: 'detachTag', tagId: 'tag_missing', target: { kind: 'file', path: filePath } }, B, T0 + 9600), s5)
+ok('detachTag：写入墓碑、重复移除幂等')
+
+// deleteTag 级联
+const s6 = applyOperation(s5, { type: 'deleteTag', id: tag2.id }, A, T0 + 10000)
+assert.equal(s6.revision, 8)
+const deadTag2 = s6.tags.find((t) => t.id === tag2.id)
+assert.ok(deadTag2.deletedAt)
+const asgTag2 = s6.assignments.filter((a) => a.tagId === tag2.id && !a.deletedAt)
+assert.equal(asgTag2.length, 0, '删除标签应级联墓碑所有未删除分配')
+assert.equal(applyOperation(s6, { type: 'deleteTag', id: tag2.id }, B, T0 + 11000, { replay: true }), s6, '重放删除幂等')
+assert.throws(() => applyOperation(s6, { type: 'deleteTag', id: 'tag_missing' }, B, T0 + 12000), /不存在或已删除/)
+assert.equal(validateStore(s6).length, 0)
+// 删除后同名可重建
+const s7 = applyOperation(s6, { type: 'createTag', name: '待看', color: '#22c55e' }, B, T0 + 13000)
+assert.equal(s7.tags.filter((t) => !t.deletedAt && t.name === '待看').length, 1)
+assert.notEqual(s7.tags[s7.tags.length - 1].id, tag2.id, '重建标签使用新 id')
+assert.throws(() => applyOperation(s7, { type: 'bogus' }, A, T0 + 14000), /未知的标签操作/)
+ok('deleteTag：墓碑+级联、幂等、删除后同名可重建、未知操作报错')
+
+// canonicalJson 键序无关
+assert.equal(canonicalJson({ b: 1, a: { y: 2, x: 1 } }), canonicalJson({ a: { x: 1, y: 2 }, b: 1 }))
+assert.notEqual(canonicalJson({ a: 1 }), canonicalJson({ a: 2 }))
+ok('canonicalJson：对象键序无关的稳定比较')
+
+/* ---------------- 4. FileTagsService（模拟绿联云） ---------------- */
+const paths = ensureDirs()
+const DIR = '/volume1/影音库/DreamCatcherTags'
+const FILE = DIR + '/shared-tags.json'
+
+function makeMock() {
+  const remote = {}
+  const state = { uploads: 0, hook: null, configured: true }
+  const ug = {
+    publicConfig: () => ({ username: 'tester', local: 'http://nas.local', remote: '', endpoint: 'local', hasPassword: true }),
+    configured: () => state.configured,
+    listDir: async (_paths, dir) => {
+      const files = []
+      for (const [p, text] of Object.entries(remote)) {
+        if (p !== null && p.startsWith(dir + '/') && text !== null) {
+          files.push({ name: path.posix.basename(p), path: p, size: Buffer.byteLength(text), mtime: 0 })
+        }
+      }
+      return { path: dir, dirs: [], files }
+    },
+    downloadText: async (_paths, p) => {
+      const t = remote[p]
+      if (t === null || t === undefined) throw new Error('文件不存在')
+      return t
+    },
+    uploadFile: async (_paths, localFile, dir) => {
+      state.uploads++
+      const name = path.basename(localFile)
+      const key = dir.replace(/\/+$/, '') + '/' + name
+      const content = fs.readFileSync(localFile, 'utf8')
+      remote[key] = content
+      if (state.hook) state.hook(key, content, state.uploads)
+      return { bytes: Buffer.byteLength(content) }
+    },
+  }
+  return { ug, remote, state }
+}
+
+writeJsonAtomic(paths.settingsFile, applySettingsPatch(loadSettings(paths), {
+  sharedTags: { dir: DIR, enabled: true },
+}))
+
+const mock = makeMock()
+const events = []
+const svc = new FileTagsService(paths, mock.ug, { onState: (s) => events.push(s) })
+
+const st0 = svc.getState()
+assert.equal(st0.configured, true)
+assert.equal(st0.config.dir, DIR)
+assert.equal(st0.config.enabled, true)
+assert.equal(st0.config.fileName, 'shared-tags.json')
+assert.ok(st0.config.deviceId.startsWith('pc-'))
+assert.equal(st0.store, null)
+assert.equal(st0.sync.state, 'idle')
+
+// 空远端 → 空库
+let st = await svc.syncNow()
+assert.equal(st.sync.state, 'synced')
+assert.equal(st.store.revision, 0)
+assert.deepEqual(st.store.tags, [])
+assert.equal(st.store.schema, SHARED_TAGS_SCHEMA)
+assert.ok(typeof st.sync.lastSyncAt === 'string')
+ok('FileTagsService.syncNow：远端无 shared-tags.json 时得到合法空库')
+
+// 创建标签 → 自动创建文件并校验
+st = await svc.mutate({ type: 'createTag', name: '经典', color: '#4f8cff' })
+assert.equal(st.sync.state, 'synced')
+assert.equal(st.store.revision, 1)
+assert.equal(st.store.tags.length, 1)
+assert.equal(st.store.tags[0].name, '经典')
+const remoteText1 = mock.remote[FILE]
+assert.ok(typeof remoteText1 === 'string')
+const remoteStore1 = parseStore(remoteText1)
+assert.equal(remoteStore1.revision, 1)
+assert.equal(remoteStore1.tags[0].id, st.store.tags[0].id)
+assert.equal(remoteStore1.updatedBy, st.config.deviceId)
+assert.equal(remoteStore1.deviceNames[st.config.deviceId], st.config.deviceName)
+ok('mutate createTag：写入 NAS 文件、revision 递增、deviceNames 记录本机')
+
+// 附加标签
+st = await svc.mutate({ type: 'attachTag', tagId: st.store.tags[0].id, target: { kind: 'file', path: '/volume1/影音库/电影.mp4' } })
+assert.equal(st.store.revision, 2)
+assert.equal(st.store.assignments.length, 1)
+assert.equal(parseStore(mock.remote[FILE]).revision, 2)
+ok('mutate attachTag：分配写入并校验成功')
+
+// 第二个实例（模拟重启/另一台设备）重新同步应读到
+const svc2 = new FileTagsService(paths, mock.ug)
+const st2 = await svc2.syncNow()
+assert.equal(st2.store.revision, 2)
+assert.equal(st2.store.tags.length, 1)
+assert.equal(st2.store.assignments.length, 1)
+assert.equal(st2.store.assignments[0].target.path, '/volume1/影音库/电影.mp4')
+ok('新实例 syncNow：从 NAS 重新下载并看到之前创建的标签')
+
+// 损坏保护
+const goodText = mock.remote[FILE]
+mock.remote[FILE] = '{not json at all'
+await assert.rejects(svc.syncNow(), /损坏/)
+st = svc.getState()
+assert.equal(st.sync.state, 'corrupt')
+assert.equal(st.corrupt, true)
+assert.match(st.sync.error, /损坏/)
+assert.equal(mock.remote[FILE], '{not json at all', '损坏文件不得被覆盖')
+await assert.rejects(svc.mutate({ type: 'createTag', name: '不应写入', color: '#ff0000' }), /损坏/)
+assert.equal(mock.remote[FILE], '{not json at all', '损坏状态下不得写入/覆盖远端文件')
+assert.equal(svc.getState().pending, null)
+const exported = svc.exportCorrupt()
+assert.equal(fs.readFileSync(exported.path, 'utf8'), '{not json at all')
+ok('损坏保护：sync/mutate 报错且不覆盖 remote，可导出原始损坏内容')
+
+// 恢复合法内容后可再次同步
+mock.remote[FILE] = goodText
+st = await svc.syncNow()
+assert.equal(st.sync.state, 'synced')
+assert.equal(st.corrupt, false)
+assert.equal(st.store.revision, 2)
+ok('合法文件恢复后 syncNow 恢复为 synced')
+
+// 冲突重放：第一次上传后，另一台设备抢先写入
+const baseForConflict = parseStore(mock.remote[FILE])
+const otherStore = applyOperation(baseForConflict, { type: 'createTag', name: '对方标签', color: '#ef4444' }, B, Date.now() + 100)
+let fired = false
+mock.state.hook = () => {
+  if (!fired) {
+    fired = true
+    mock.remote[FILE] = JSON.stringify(otherStore)
+  }
+}
+const uploadsBefore = mock.state.uploads
+st = await svc.mutate({ type: 'createTag', name: '我的标签', color: '#4f8cff' })
+assert.equal(fired, true)
+assert.equal(mock.state.uploads - uploadsBefore, 2, '冲突后应重读并重放一次')
+const namesAfter = st.store.tags.filter((t) => !t.deletedAt).map((t) => t.name).sort()
+assert.deepEqual(namesAfter, ['对方标签', '经典', '我的标签'].sort())
+assert.equal(parseStore(mock.remote[FILE]).revision, st.store.revision)
+ok('冲突重放：第一次校验失败后重读最新库并重放操作，双方修改均保留')
+
+// 连续 3 次校验失败 → 保留待重试操作
+const noiseBase = parseStore(mock.remote[FILE])
+let noise = 0
+mock.state.hook = () => {
+  noise++
+  // 模拟“我们的写入被其它设备的最新版本覆盖”：远端始终不带“失败标签”
+  const withNoise = applyOperation(noiseBase, { type: 'createTag', name: '干扰' + noise, color: '#06b6d4' }, B, Date.now() + noise)
+  mock.remote[FILE] = JSON.stringify(withNoise)
+}
+const uploadsBeforeFail = mock.state.uploads
+await assert.rejects(svc.mutate({ type: 'createTag', name: '失败标签', color: '#f59e0b' }), /云端校验未通过/)
+assert.equal(mock.state.uploads - uploadsBeforeFail, 3, '最多尝试 3 次')
+st = svc.getState()
+assert.equal(st.sync.state, 'error')
+assert.ok(st.pending && st.pending.type === 'createTag' && st.pending.name === '失败标签')
+assert.equal(parseStore(mock.remote[FILE]).tags.some((t) => t.name === '失败标签'), false)
+ok('3 次校验失败：状态 error、保留 pending 操作、不把未确认的修改当作成功')
+
+// 重试
+mock.state.hook = null
+st = await svc.retryPending()
+assert.equal(st.pending, null)
+assert.equal(st.sync.state, 'synced')
+assert.ok(st.store.tags.some((t) => !t.deletedAt && t.name === '失败标签'))
+assert.equal(parseStore(mock.remote[FILE]).revision, st.store.revision)
+ok('retryPending：网络/冲突恢复后重试成功并落到 NAS')
+
+// 逻辑错误不保留 pending、不覆盖
+const beforeLogic = mock.remote[FILE]
+await assert.rejects(svc.mutate({ type: 'updateTag', id: 'tag_missing', name: 'x' }), /不存在或已删除/)
+assert.equal(svc.getState().pending, null)
+assert.equal(mock.remote[FILE], beforeLogic)
+ok('逻辑错误（标签不存在）立即失败、不产生 pending')
+
+// 禁用配置：syncNow 不请求，mutate 报错
+svc.updateConfig({ enabled: false })
+const uploadsBeforeDisable = mock.state.uploads
+st = await svc.syncNow()
+assert.equal(st.sync.state, 'disabled')
+assert.equal(mock.state.uploads, uploadsBeforeDisable)
+await assert.rejects(svc.mutate({ type: 'createTag', name: 'x', color: '#000000' }), /未启用/)
+assert.equal(mock.state.uploads, uploadsBeforeDisable)
+ok('未启用：syncNow 不发请求且返回 disabled，mutate 报错')
+
+// 重新启用 + 未配置账号
+svc.updateConfig({ enabled: true })
+mock.state.configured = false
+st = await svc.syncNow()
+assert.equal(st.sync.state, 'error')
+assert.match(st.sync.error, /尚未配置绿联云账号/)
+await assert.rejects(svc.mutate({ type: 'createTag', name: 'y', color: '#000000' }), /尚未配置绿联云账号/)
+mock.state.configured = true
+st = await svc.syncNow()
+assert.equal(st.sync.state, 'synced')
+ok('未配置绿联账号：syncNow 返回 error 状态，mutate 报错，不发起请求')
+
+// 非法目录配置被拒绝
+assert.throws(() => svc.updateConfig({ dir: '/volume2/other' }), /\/volume1\//)
+assert.equal(svc.getConfig().dir, DIR, '非法配置不落盘')
+ok('updateConfig：非法目录被拒绝且旧配置保持')
+
+assert.ok(events.length > 0)
+assert.equal(events[events.length - 1].sync.state, svc.getState().sync.state)
+ok('onState 回调随状态变化触发')
+
+// 清理临时目录
+try { fs.rmSync(tmpHome, { recursive: true, force: true }) } catch { /* ignore */ }
+clearInterval(keepAlive)
+
+console.log(`\n共享文件标签自检全部通过（${passed} 组断言）`)

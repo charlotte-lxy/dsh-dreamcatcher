@@ -1,0 +1,559 @@
+// 共享文件标签：存储模型（唯一事实源为 NAS 共享目录中的 shared-tags.json）
+// 纯逻辑 + FileTagsService（串行队列、拉取/变更重放、损坏保护）
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import { loadSettings, applySettingsPatch, writeJsonAtomic } from './store.js'
+
+export const SHARED_TAGS_SCHEMA = 'dreamcatcher.shared-tags'
+export const SHARED_TAGS_VERSION = 1
+export const SHARED_TAGS_FILE = 'shared-tags.json'
+export const MAX_STORE_BYTES = 2 * 1024 * 1024
+export const TAG_COLORS = ['#4f8cff', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4', '#ec4899', '#84cc16']
+
+const NAME_MAX = 40
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/
+const MAX_ATTEMPTS = 3
+const WAIT_BEFORE_VERIFY_MS = 400
+const VERIFY_RETRY_MS = 350
+const VERIFY_RETRIES = 3
+
+function nowIso(now) {
+  const t = now === undefined || now === null ? Date.now() : now
+  return new Date(t).toISOString()
+}
+
+function errText(err) {
+  return String(err && err.message ? err.message : err || '') || '未知错误'
+}
+
+function logical(message) {
+  const e = new Error(message)
+  e.definite = true
+  return e
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms)
+    if (t.unref) t.unref()
+  })
+}
+
+function isObj(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v)
+}
+
+function isNonEmptyStr(v) {
+  return typeof v === 'string' && v.length > 0
+}
+
+/* ---------------- 纯逻辑 ---------------- */
+
+// 规范化 POSIX 路径：反斜杠转 /、折叠多余 /、去尾部 /；必须以 /volume1/ 开头，拒绝 . 与 ..
+export function canonicalPath(raw) {
+  const s = String(raw == null ? '' : raw).trim()
+  if (!s) throw new Error('路径不能为空')
+  if (s.includes('\0')) throw new Error('路径无效')
+  let p = s.replace(/\\/g, '/').replace(/\/{2,}/g, '/')
+  if (p.length > 1 && p.endsWith('/')) p = p.replace(/\/+$/, '')
+  if (p && !p.startsWith('/')) p = '/' + p
+  if (!(p === '/volume1' || p.startsWith('/volume1/'))) throw new Error('共享标签只支持 /volume1/ 下的路径')
+  const parts = p.split('/')
+  if (parts.some((x) => x === '..' || x === '.')) throw new Error('路径中不能包含 . 或 ..')
+  return p
+}
+
+// 标签目标：kind = file | directory；path 规范化；uid 恒为 null（M0 实测绿联云列表没有稳定文件 ID）
+export function normalizeTarget(raw) {
+  const t = isObj(raw) ? raw : {}
+  const kind = t.kind === 'file' || t.kind === 'directory' ? t.kind : null
+  if (!kind) throw new Error('标签目标类型无效')
+  const p = canonicalPath(t.path)
+  return { kind, path: p, uid: null }
+}
+
+export function emptyStore() {
+  return {
+    schema: SHARED_TAGS_SCHEMA,
+    version: SHARED_TAGS_VERSION,
+    revision: 0,
+    updatedAt: null,
+    updatedBy: null,
+    deviceNames: {},
+    tags: [],
+    assignments: [],
+  }
+}
+
+function validTimeOrNull(v) {
+  return v === null || v === undefined || (typeof v === 'string' && !Number.isNaN(Date.parse(v)))
+}
+
+export function validateStore(obj) {
+  const errors = []
+  const bad = (m) => { if (errors.length < 60) errors.push(m) }
+  if (!isObj(obj)) return ['根节点不是对象']
+  if (obj.schema !== SHARED_TAGS_SCHEMA) bad(`schema 必须为 ${SHARED_TAGS_SCHEMA}`)
+  if (obj.version !== SHARED_TAGS_VERSION) bad(`不支持的版本 ${String(obj.version)}`)
+  if (!Number.isInteger(obj.revision) || obj.revision < 0) bad('revision 必须是非负整数')
+  if (obj.updatedAt !== null && typeof obj.updatedAt !== 'string') bad('updatedAt 无效')
+  if (obj.updatedBy !== null && typeof obj.updatedBy !== 'string') bad('updatedBy 无效')
+  if (!isObj(obj.deviceNames)) bad('deviceNames 必须是对象')
+  else for (const [k, v] of Object.entries(obj.deviceNames)) {
+    if (!isNonEmptyStr(k) || typeof v !== 'string') bad(`deviceNames 项无效：${String(k)}`)
+  }
+  if (!Array.isArray(obj.tags)) bad('tags 必须是数组')
+  if (!Array.isArray(obj.assignments)) bad('assignments 必须是数组')
+  if (errors.length) return errors
+
+  const tagIds = new Set()
+  const liveNames = new Map()
+  for (const t of obj.tags) {
+    if (!isObj(t)) { bad('标签项必须是对象'); continue }
+    if (!isNonEmptyStr(t.id)) bad('标签缺少 id')
+    else if (tagIds.has(t.id)) bad(`标签 id 重复：${t.id}`)
+    else tagIds.add(t.id)
+    if (typeof t.name !== 'string' || !t.name.trim() || t.name.trim().length > NAME_MAX) bad(`标签名无效：${String(t.id)}`)
+    if (typeof t.color !== 'string' || !COLOR_RE.test(t.color)) bad(`标签颜色无效：${String(t.id)}`)
+    if (!isNonEmptyStr(t.createdAt) || Number.isNaN(Date.parse(t.createdAt))) bad(`标签 createdAt 无效：${String(t.id)}`)
+    if (!validTimeOrNull(t.updatedAt)) bad(`标签 updatedAt 无效：${String(t.id)}`)
+    if (!isNonEmptyStr(t.createdBy)) bad(`标签 createdBy 无效：${String(t.id)}`)
+    if (!validTimeOrNull(t.deletedAt)) bad(`标签 deletedAt 无效：${String(t.id)}`)
+    if (!t.deletedAt && typeof t.name === 'string' && t.name.trim()) {
+      const nk = t.name.trim().toLowerCase()
+      if (liveNames.has(nk)) bad(`标签名重复：${t.name.trim()}`)
+      else liveNames.set(nk, t.id)
+    }
+  }
+
+  const assignmentIds = new Set()
+  const liveAssign = new Set()
+  for (const a of obj.assignments) {
+    if (!isObj(a)) { bad('分配项必须是对象'); continue }
+    if (!isNonEmptyStr(a.id)) bad('分配项缺少 id')
+    else if (assignmentIds.has(a.id)) bad(`分配项 id 重复：${a.id}`)
+    else assignmentIds.add(a.id)
+    if (!isNonEmptyStr(a.tagId) || !tagIds.has(a.tagId)) bad(`分配项引用了不存在的标签：${String(a.id)}`)
+    if (!isObj(a.target)) { bad(`分配项目标无效：${String(a.id)}`); continue }
+    if (a.target.kind !== 'file' && a.target.kind !== 'directory') bad(`分配项目标类型无效：${String(a.id)}`)
+    let p = null
+    try { p = canonicalPath(a.target.path) } catch (err) { bad(`分配项目标路径无效：${errText(err)}`) }
+    if (!(a.target.uid === null || a.target.uid === undefined || typeof a.target.uid === 'string' || typeof a.target.uid === 'number')) bad(`分配项目标 uid 无效：${String(a.id)}`)
+    if (!isNonEmptyStr(a.createdAt) || Number.isNaN(Date.parse(a.createdAt))) bad(`分配项 createdAt 无效：${String(a.id)}`)
+    if (!validTimeOrNull(a.updatedAt)) bad(`分配项 updatedAt 无效：${String(a.id)}`)
+    if (!isNonEmptyStr(a.createdBy)) bad(`分配项 createdBy 无效：${String(a.id)}`)
+    if (!validTimeOrNull(a.deletedAt)) bad(`分配项 deletedAt 无效：${String(a.id)}`)
+    if (!a.deletedAt && p) {
+      const key = `${a.tagId}\u0000${a.target.kind}\u0000${p}`
+      if (liveAssign.has(key)) bad(`同一文件/目录存在重复标签分配：${p}`)
+      else liveAssign.add(key)
+    }
+  }
+  return errors
+}
+
+// 解析并校验共享标签文件内容；损坏时抛出的错误带 corrupt=true 与原始文本 text
+export function parseStore(text) {
+  const raw = String(text == null ? '' : text)
+  let obj
+  try {
+    obj = JSON.parse(raw)
+  } catch (err) {
+    const e = new Error('共享标签文件损坏：不是有效的 JSON')
+    e.corrupt = true
+    e.text = raw
+    e.errors = [String(err && err.message ? err.message : err)]
+    throw e
+  }
+  const errors = validateStore(obj)
+  if (errors.length) {
+    const e = new Error(`共享标签文件损坏：${errors[0]}`)
+    e.corrupt = true
+    e.text = raw
+    e.errors = errors
+    throw e
+  }
+  return obj
+}
+
+function sortDeep(v) {
+  if (Array.isArray(v)) return v.map(sortDeep)
+  if (isObj(v)) {
+    const out = {}
+    for (const k of Object.keys(v).sort()) out[k] = sortDeep(v[k])
+    return out
+  }
+  return v
+}
+
+// 键顺序稳定的 JSON 序列化，用于比较两个标签库是否语义一致
+export function canonicalJson(value) {
+  return JSON.stringify(sortDeep(value))
+}
+
+function normalizeTagName(raw) {
+  const name = String(raw == null ? '' : raw).trim()
+  if (!name) throw logical('标签名称不能为空')
+  if (name.length > NAME_MAX) throw logical(`标签名称不能超过 ${NAME_MAX} 个字符`)
+  return name
+}
+
+function normalizeColor(raw) {
+  const color = String(raw == null ? '' : raw).trim().toLowerCase()
+  if (!COLOR_RE.test(color)) throw logical('标签颜色无效（需为 #rrggbb）')
+  return color
+}
+
+function actorOf(actor) {
+  const id = String(actor && actor.deviceId ? actor.deviceId : '').trim()
+  if (!id) throw logical('缺少设备标识')
+  const name = String(actor && actor.deviceName ? actor.deviceName : '').trim() || id
+  return { deviceId: id, deviceName: name }
+}
+
+function baseClone(store) {
+  return JSON.parse(JSON.stringify(store))
+}
+
+function touch(next, actor, ts) {
+  next.revision += 1
+  next.updatedAt = ts
+  next.updatedBy = actor.deviceId
+  if (!isObj(next.deviceNames)) next.deviceNames = {}
+  next.deviceNames[actor.deviceId] = actor.deviceName
+}
+
+function findLiveTagByName(store, name) {
+  const nk = name.trim().toLowerCase()
+  return store.tags.find((t) => !t.deletedAt && String(t.name || '').trim().toLowerCase() === nk) || null
+}
+
+/**
+ * 在标签库上应用一个操作，返回新的标签库（不修改入参）。
+ * 当操作是幂等的（目标状态已达成）时返回原 store 引用（canonicalJson 相同）。
+ * opts.replay=true 表示前一次尝试可能已经写入成功，用于宽容地识别幂等。
+ */
+export function applyOperation(store, op, actor, now, opts = {}) {
+  const o = isObj(op) ? op : {}
+  const who = actorOf(actor)
+  const ts = nowIso(now)
+  const replay = !!opts.replay
+  const next = baseClone(store)
+  const type = String(o.type || '')
+
+  if (type === 'createTag') {
+    const name = normalizeTagName(o.name)
+    const color = normalizeColor(o.color)
+    const exists = findLiveTagByName(next, name)
+    if (exists) {
+      if (replay && exists.color.toLowerCase() === color) return store
+      throw logical(`已存在同名标签「${name}」`)
+    }
+    next.tags.push({
+      id: 'tag_' + crypto.randomUUID(), name, color,
+      createdAt: ts, createdBy: who.deviceId, updatedAt: ts, deletedAt: null,
+    })
+    touch(next, who, ts)
+    return next
+  }
+
+  if (type === 'updateTag') {
+    const tag = next.tags.find((t) => t.id === o.id && !t.deletedAt)
+    if (!tag) {
+      if (replay) return store
+      throw logical('标签不存在或已删除')
+    }
+    let name = tag.name
+    let color = tag.color
+    if (o.name !== undefined) {
+      name = normalizeTagName(o.name)
+      const dup = next.tags.find((t) => !t.deletedAt && t.id !== tag.id && String(t.name || '').trim().toLowerCase() === name.toLowerCase())
+      if (dup) throw logical(`已存在同名标签「${name}」`)
+    }
+    if (o.color !== undefined) color = normalizeColor(o.color)
+    if (name === tag.name && color === tag.color) return store
+    tag.name = name
+    tag.color = color
+    tag.updatedAt = ts
+    touch(next, who, ts)
+    return next
+  }
+
+  if (type === 'deleteTag') {
+    const tag = next.tags.find((t) => t.id === o.id)
+    if (!tag || tag.deletedAt) {
+      if (replay) return store
+      throw logical('标签不存在或已删除')
+    }
+    tag.deletedAt = ts
+    tag.updatedAt = ts
+    for (const a of next.assignments) {
+      if (a.tagId === o.id && !a.deletedAt) {
+        a.deletedAt = ts
+        a.updatedAt = ts
+      }
+    }
+    touch(next, who, ts)
+    return next
+  }
+
+  if (type === 'attachTag') {
+    const tagId = String(o.tagId || '')
+    const tag = next.tags.find((t) => t.id === tagId && !t.deletedAt)
+    if (!tag) throw logical('标签不存在或已删除')
+    const target = normalizeTarget(o.target)
+    const exists = next.assignments.some((a) => !a.deletedAt && a.tagId === tagId
+      && a.target && a.target.kind === target.kind && a.target.path === target.path)
+    if (exists) return store
+    next.assignments.push({
+      id: 'asg_' + crypto.randomUUID(), tagId, target,
+      createdAt: ts, createdBy: who.deviceId, updatedAt: ts, deletedAt: null,
+    })
+    touch(next, who, ts)
+    return next
+  }
+
+  if (type === 'detachTag') {
+    const tagId = String(o.tagId || '')
+    const target = normalizeTarget(o.target)
+    const a = next.assignments.find((x) => !x.deletedAt && x.tagId === tagId
+      && x.target && x.target.kind === target.kind && x.target.path === target.path)
+    if (!a) return store
+    a.deletedAt = ts
+    a.updatedAt = ts
+    touch(next, who, ts)
+    return next
+  }
+
+  throw logical('未知的标签操作')
+}
+
+/* ---------------- 服务 ---------------- */
+
+export class FileTagsService {
+  constructor(paths, ug, { onState } = {}) {
+    this.paths = paths
+    this.ug = ug
+    this.onState = typeof onState === 'function' ? onState : () => {}
+    this._store = null
+    this._sync = { state: 'idle', error: null, lastSyncAt: null }
+    this._lastCorruptText = null
+    this._pendingOp = null
+    this._chain = Promise.resolve()
+  }
+
+  getConfig() {
+    return loadSettings(this.paths).sharedTags
+  }
+
+  getState() {
+    const cfg = this.getConfig()
+    let login
+    try {
+      const pc = this.ug.publicConfig(this.paths)
+      login = { hasAccount: !!(pc.username && pc.hasPassword), username: pc.username || '', endpoint: pc.endpoint }
+    } catch {
+      login = { hasAccount: false, username: '', endpoint: 'local' }
+    }
+    let configured = false
+    try { configured = !!this.ug.configured(this.paths) } catch { configured = false }
+    return {
+      config: cfg,
+      configured,
+      login,
+      store: this._store,
+      revision: this._store ? this._store.revision : null,
+      sync: { ...this._sync },
+      pending: this._pendingOp,
+      corrupt: this._sync.state === 'corrupt',
+    }
+  }
+
+  _emit() {
+    try { this.onState(this.getState()) } catch { /* 广播失败不影响主流程 */ }
+  }
+
+  _enqueue(fn) {
+    const run = this._chain.then(fn, fn)
+    this._chain = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  _ensureReady() {
+    let cfg = this.getConfig()
+    if (!cfg.enabled) throw logical('共享文件标签未启用：请先在页面顶部勾选「启用」并选择共享目录')
+    if (!cfg.dir) throw logical('还没有选择共享标签目录：请先在页面顶部选择绿联云共享目录')
+    if (!this.ug.configured(this.paths)) throw logical('尚未配置绿联云账号：请先到「设置 → 账号」填写绿联云账号并登录')
+    if (!cfg.deviceId || !cfg.deviceName) {
+      // 首次使用：补全设备标识后重新读取
+      this.updateConfig({})
+      cfg = this.getConfig()
+    }
+    return cfg
+  }
+
+  async _pullInternal(cfg) {
+    const listing = await this.ug.listDir(this.paths, cfg.dir)
+    const file = (listing.files || []).find((f) => f.name === cfg.fileName)
+    if (!file) return { exists: false, store: emptyStore(), text: null }
+    const text = await this.ug.downloadText(this.paths, file.path, { maxBytes: MAX_STORE_BYTES })
+    const store = parseStore(text)
+    return { exists: true, store, text }
+  }
+
+  _setOk() {
+    this._lastCorruptText = null
+    this._pendingOp = null
+    this._sync = { state: 'synced', error: null, lastSyncAt: new Date().toISOString() }
+  }
+
+  syncNow() {
+    return this._enqueue(async () => {
+      const cfg = this.getConfig()
+      if (!cfg.enabled || !cfg.dir) {
+        this._sync = { ...this._sync, state: 'disabled', error: null }
+        this._emit()
+        return this.getState()
+      }
+      if (!this.ug.configured(this.paths)) {
+        this._sync = { ...this._sync, state: 'error', error: '尚未配置绿联云账号：请先到「设置 → 账号」填写绿联云账号并登录' }
+        this._emit()
+        return this.getState()
+      }
+      this._sync = { ...this._sync, state: 'syncing', error: null }
+      this._emit()
+      try {
+        const snap = await this._pullInternal(cfg)
+        this._store = snap.store
+        this._setOk()
+      } catch (err) {
+        if (err && err.corrupt) {
+          this._lastCorruptText = String(err.text == null ? '' : err.text)
+          this._sync = { ...this._sync, state: 'corrupt', error: errText(err) }
+        } else {
+          this._sync = { ...this._sync, state: 'error', error: errText(err) }
+        }
+        this._emit()
+        throw new Error(this._sync.error)
+      }
+      this._emit()
+      return this.getState()
+    })
+  }
+
+  mutate(op) {
+    return this._enqueue(async () => {
+      let cfg
+      try {
+        cfg = this._ensureReady()
+      } catch (err) {
+        this._sync = { ...this._sync, state: 'error', error: errText(err) }
+        this._emit()
+        throw err
+      }
+      const actor = { deviceId: cfg.deviceId, deviceName: cfg.deviceName }
+      let lastErr = null
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        this._sync = { ...this._sync, state: 'syncing', error: null }
+        this._emit()
+        try {
+          const snap = await this._pullInternal(cfg)
+          const base = snap.store
+          const next = applyOperation(base, op, actor, Date.now(), { replay: attempt > 1 })
+          if (canonicalJson(next) === canonicalJson(base)) {
+            this._store = base
+            this._setOk()
+            this._emit()
+            return this.getState()
+          }
+          const tmpDir = fs.mkdtempSync(path.join(this.paths.tmp, 'ft-'))
+          try {
+            const local = path.join(tmpDir, cfg.fileName)
+            fs.writeFileSync(local, JSON.stringify(next, null, 2) + '\n', 'utf8')
+            await this.ug.uploadFile(this.paths, local, cfg.dir)
+          } finally {
+            try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { /* 清理失败无影响 */ }
+          }
+          let ok = false
+          for (let i = 0; i < VERIFY_RETRIES; i++) {
+            await sleep(i === 0 ? WAIT_BEFORE_VERIFY_MS : VERIFY_RETRY_MS)
+            try {
+              const check = await this._pullInternal(cfg)
+              if (canonicalJson(check.store) === canonicalJson(next)) {
+                ok = true
+                this._store = check.store
+                break
+              }
+            } catch (err) {
+              if (err && err.corrupt) throw err
+              // 读取失败继续重试
+            }
+          }
+          if (ok) {
+            this._setOk()
+            this._emit()
+            return this.getState()
+          }
+          lastErr = new Error('云端校验未通过，可能有其它设备同时修改，正在重试')
+        } catch (err) {
+          if (err && err.corrupt) {
+            this._lastCorruptText = String(err.text == null ? '' : err.text)
+            this._pendingOp = null
+            this._sync = { ...this._sync, state: 'corrupt', error: errText(err) }
+            this._emit()
+            throw err
+          }
+          if (err && err.definite) {
+            this._sync = { ...this._sync, state: 'error', error: errText(err) }
+            this._emit()
+            throw err
+          }
+          lastErr = err
+        }
+        if (attempt < MAX_ATTEMPTS) await sleep(300)
+      }
+      this._pendingOp = op
+      const msg = errText(lastErr) || '共享标签修改失败'
+      this._sync = { ...this._sync, state: 'error', error: msg }
+      this._emit()
+      throw new Error(msg)
+    })
+  }
+
+  retryPending() {
+    if (!this._pendingOp) return Promise.reject(new Error('没有待重试的修改'))
+    const op = this._pendingOp
+    this._pendingOp = null
+    return this.mutate(op)
+  }
+
+  exportCorrupt() {
+    if (this._lastCorruptText === null) throw new Error('当前没有可导出的损坏文件内容')
+    const file = path.join(this.paths.data, `shared-tags-corrupt-${Date.now()}.json`)
+    fs.writeFileSync(file, this._lastCorruptText, 'utf8')
+    return { path: file }
+  }
+
+  // 外部（例如「设置」里的 settings:set）改动了 sharedTags 配置时作废旧快照
+  reset() {
+    this._store = null
+    this._pendingOp = null
+    this._sync = { state: 'idle', error: null, lastSyncAt: null }
+    this._lastCorruptText = null
+    this._emit()
+  }
+
+  updateConfig(patch) {
+    const cur = loadSettings(this.paths)
+    const merged = { ...cur.sharedTags, ...(isObj(patch) ? patch : {}) }
+    const next = applySettingsPatch(cur, { sharedTags: merged })
+    writeJsonAtomic(this.paths.settingsFile, next)
+    // 配置变化后内存快照作废，等待页面重新同步
+    this._store = null
+    this._pendingOp = null
+    this._sync = { state: 'idle', error: null, lastSyncAt: null }
+    this._emit()
+    return this.getState()
+  }
+}

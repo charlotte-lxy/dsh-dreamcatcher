@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import crypto from 'node:crypto'
 
 const FALLBACK_VERSION = '0.1.0'
 let cachedVersion = null
@@ -97,6 +98,15 @@ export function loadArrayFile(file) {
   return Array.isArray(v) ? v : []
 }
 
+export const DEFAULT_SHARED_TAGS = Object.freeze({
+  dir: '',
+  fileName: 'shared-tags.json',
+  deviceId: '',
+  deviceName: '',
+  syncIntervalSec: 60,
+  enabled: false,
+})
+
 export const DEFAULT_SETTINGS = Object.freeze({
   proxyMode: 'system',
   proxyUrl: '',
@@ -105,7 +115,41 @@ export const DEFAULT_SETTINGS = Object.freeze({
   maxSpeed: 0,
   subAutoCheck: false,
   subCheckInterval: 60,
+  sharedTags: DEFAULT_SHARED_TAGS,
 })
+
+// 共享标签目录必须位于共享文件夹内（/volume1/<共享文件夹>/…），统一 POSIX 形式
+export function cleanSharedTagsDir(value) {
+  const s = String(value == null ? '' : value).trim().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/+$/, '')
+  if (!s) return ''
+  if (s.length > 500) throw new Error('共享标签目录过长')
+  if (!s.startsWith('/volume1/')) throw new Error('共享标签目录必须位于共享文件夹内（形如 /volume1/<共享文件夹>/<目录>）')
+  const segs = s.split('/').slice(1)
+  for (const seg of segs) {
+    if (!seg || seg === '.' || seg === '..') throw new Error('共享标签目录包含非法片段')
+  }
+  return '/' + segs.join('/')
+}
+
+export function isSafeSharedTagsFileName(value) {
+  const s = String(value == null ? '' : value).trim()
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(s)
+}
+
+export function normalizeSharedTags(raw) {
+  const out = { ...DEFAULT_SHARED_TAGS }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  if (typeof raw.dir === 'string') {
+    try { out.dir = cleanSharedTagsDir(raw.dir) } catch { out.dir = '' }
+  }
+  if (typeof raw.fileName === 'string' && isSafeSharedTagsFileName(raw.fileName)) out.fileName = raw.fileName.trim()
+  if (typeof raw.deviceId === 'string') out.deviceId = raw.deviceId.trim().slice(0, 80)
+  if (typeof raw.deviceName === 'string') out.deviceName = raw.deviceName.trim().slice(0, 60)
+  const iv = Number(raw.syncIntervalSec)
+  if (Number.isFinite(iv)) out.syncIntervalSec = Math.min(3600, Math.max(5, Math.round(iv)))
+  if (typeof raw.enabled === 'boolean') out.enabled = raw.enabled
+  return out
+}
 
 function clampInt(value, min, max, label) {
   const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value
@@ -132,6 +176,7 @@ function validateProxyUrl(value) {
 
 export function normalizeSettings(raw) {
   const out = { ...DEFAULT_SETTINGS }
+  out.sharedTags = normalizeSharedTags(raw && raw.sharedTags)
   if (!raw || typeof raw !== 'object') return out
   if (['system', 'direct', 'custom'].includes(raw.proxyMode)) out.proxyMode = raw.proxyMode
   if (typeof raw.proxyUrl === 'string') {
@@ -192,6 +237,34 @@ export function applySettingsPatch(current, patch) {
   if (has('subCheckInterval')) {
     next.subCheckInterval = clampInt(patch.subCheckInterval, 5, 1440, '检测间隔')
   }
+  if (has('sharedTags')) {
+    if (!patch.sharedTags || typeof patch.sharedTags !== 'object' || Array.isArray(patch.sharedTags)) {
+      throw new Error('共享标签设置无效')
+    }
+    const p = patch.sharedTags
+    const merged = { ...(next.sharedTags || DEFAULT_SHARED_TAGS) }
+    const own = (k) => Object.prototype.hasOwnProperty.call(p, k)
+    if (own('dir')) {
+      if (typeof p.dir !== 'string') throw new Error('共享标签目录需为字符串')
+      merged.dir = cleanSharedTagsDir(p.dir)
+    }
+    if (own('fileName')) {
+      if (typeof p.fileName !== 'string' || !isSafeSharedTagsFileName(p.fileName)) {
+        throw new Error('共享标签文件名无效（仅支持字母、数字、点、下划线和连字符）')
+      }
+      merged.fileName = p.fileName.trim()
+    }
+    if (own('deviceId')) merged.deviceId = String(p.deviceId == null ? '' : p.deviceId).trim().slice(0, 80)
+    if (own('deviceName')) merged.deviceName = String(p.deviceName == null ? '' : p.deviceName).trim().slice(0, 60)
+    if (own('syncIntervalSec')) merged.syncIntervalSec = clampInt(p.syncIntervalSec, 5, 3600, '共享标签同步间隔')
+    if (own('enabled')) {
+      if (typeof p.enabled !== 'boolean') throw new Error('共享标签开关需为布尔值')
+      merged.enabled = p.enabled
+    }
+    if (!merged.deviceId) merged.deviceId = 'pc-' + crypto.randomBytes(4).toString('hex')
+    if (!merged.deviceName) merged.deviceName = os.hostname()
+    next.sharedTags = merged
+  }
   return next
 }
 
@@ -204,6 +277,7 @@ export function pickSettings(settings) {
     maxSpeed: settings.maxSpeed,
     subAutoCheck: settings.subAutoCheck,
     subCheckInterval: settings.subCheckInterval,
+    sharedTags: { ...(settings.sharedTags || DEFAULT_SHARED_TAGS) },
   }
 }
 

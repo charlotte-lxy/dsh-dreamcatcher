@@ -105,6 +105,8 @@ npm run test:host    # 宿主侧自检（不联网）
 
 0.2.8 新增绿联云视频在线播放：在「资源管理」右上角点击「云视频」，即可浏览绿联云 NAS 的媒体目录并点击视频直接在面板内播放，无需下载到本地。视频经本机插件路由 `/api/dsh-dreamcatcher/stream` 流式转发，透传 NAS 的 Range 响应（支持拖动进度条），只允许具体的视频/音频文件；需先在「设置 → 账号管理」登录绿联云。本版本暂不包含 B 站等其他网站的在线播放。
 
+0.2.9 新增「共享标签」页：在绿联云共享目录中建立共享标签文件 `shared-tags.json`，为文件或目录创建/改名/改色/删除标签并附加标签；修改通过 Revision 校验与冲突重读重放同步，未确认的修改会保留并可重试，远端文件损坏时停止同步且不覆盖。本功能完全在本插件内独立实现，不依赖已弃用的 dreamcatcher-dsh 插件。
+
 ## 上架 dsh-market 准备
 
 dsh-market 的插件列表来自精选仓库 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)：向它提交 PR，在 `data/plugins/` 新增一个 YAML 条目，合并后 dsh-market 通常会在一天内收录，之后就能在市场里搜到并一键安装。

@@ -6,6 +6,7 @@ import { DreamCatcherIcon } from './icon.jsx'
 import { FetchPage } from './pages/FetchPage.jsx'
 import { SubsPage } from './pages/SubsPage.jsx'
 import { FilesPage } from './pages/FilesPage.jsx'
+import { FileTagsPage } from './pages/FileTagsPage.jsx'
 import { SettingsPage } from './pages/SettingsPage.jsx'
 import { TasksDialog, SubSettingsDialog } from './pages/Dialogs.jsx'
 
@@ -15,6 +16,7 @@ const NAV = [
   { id: 'fetch', label: '资源获取' },
   { id: 'subs', label: '订阅' },
   { id: 'files', label: '资源管理' },
+  { id: 'filetags', label: '共享标签' },
   { id: 'settings', label: '设置' },
 ]
 
@@ -171,6 +173,7 @@ export function App() {
             nav === 'fetch' && h(FetchPage, { settings, tasks, notify, auth }),
             nav === 'subs' && h(SubsPage, { subs, settings, notify, auth, reloadSubs, doneTick, tasks, onOpenSettings: (key) => { setSubSettingsKey(key); setDialog('subSettings') } }),
             nav === 'files' && h(FilesPage, { notify, filesTick }),
+            nav === 'filetags' && h(FileTagsPage, { notify }),
             nav === 'settings' && h(SettingsPage, {
               settings, version, auth, notify,
               onSettingsChanged: setSettings, onRefreshAuth: refreshAuth,

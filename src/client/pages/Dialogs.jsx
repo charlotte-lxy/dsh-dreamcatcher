@@ -159,7 +159,7 @@ export function TasksDialog({ tasks, uploads, uploadProg, notify, onClose, onUpl
 }
 
 // 绿联云目录选择器：只显示文件夹，可进入子目录、上一级、新建文件夹、选择当前目录
-function CloudDirPicker({ initialPath, onPick, onClose, notify }) {
+export function CloudDirPicker({ initialPath, onPick, onClose, notify }) {
   const [cur, setCur] = React.useState(initialPath || '/volume1')
   const [dirs, setDirs] = React.useState([])
   const [files, setFiles] = React.useState([])

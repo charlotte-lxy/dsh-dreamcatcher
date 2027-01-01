@@ -142,7 +142,16 @@ try {
   // 4. settings:get 默认值
   r = await app.rpc({ channel: 'settings:get' })
   assert.equal(r.ok, true)
-  assert.deepEqual(r.result, {
+  const defaults = { ...r.result }
+  assert.equal(typeof defaults.sharedTags, 'object')
+  assert.equal(defaults.sharedTags.dir, '')
+  assert.equal(defaults.sharedTags.fileName, 'shared-tags.json')
+  assert.equal(defaults.sharedTags.syncIntervalSec, 60)
+  assert.equal(defaults.sharedTags.enabled, false)
+  assert.equal(typeof defaults.sharedTags.deviceId, 'string')
+  assert.equal(typeof defaults.sharedTags.deviceName, 'string')
+  delete defaults.sharedTags
+  assert.deepEqual(defaults, {
     proxyMode: 'system',
     proxyUrl: '',
     downloadDir: '',

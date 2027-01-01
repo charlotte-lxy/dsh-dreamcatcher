@@ -393,8 +393,9 @@ export async function listDir(paths, dirPath) {
   const dirs = []
   const files = []
   for (const f of list) {
-    if (f.file_type === 1) dirs.push({ name: f.name, path: f.path })
-    else files.push({ name: f.name, path: f.path, size: Number(f.size) || 0 })
+    const mtime = Number(f.mtime) || 0
+    if (f.file_type === 1) dirs.push({ name: f.name, path: f.path, mtime })
+    else files.push({ name: f.name, path: f.path, size: Number(f.size) || 0, mtime })
   }
   dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh'))
   return { path: dirPath, dirs, files }
@@ -593,4 +594,90 @@ export async function openFileStream(paths, remotePath, { method = 'GET', range,
     throw new Error(msg)
   }
   return { status, headers: res.headers, stream: res }
+}
+
+/* ---------------- 通用文件下载（小文件，如共享标签 JSON） ---------------- */
+
+function readAllLimited(res, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let total = 0
+    let done = false
+    const fail = (err) => {
+      if (done) return
+      done = true
+      try { res.destroy() } catch { /* ignore */ }
+      reject(err)
+    }
+    res.on('data', (c) => {
+      if (done) return
+      total += c.length
+      if (total > maxBytes) {
+        fail(new Error(`文件过大（超过 ${maxBytes} 字节限制）`))
+        return
+      }
+      chunks.push(c)
+    })
+    res.on('end', () => {
+      if (done) return
+      done = true
+      resolve(Buffer.concat(chunks))
+    })
+    res.on('error', (err) => fail(new Error(netErrText(err))))
+    res.on('aborted', () => fail(new Error('下载中断')))
+  })
+}
+
+// 下载绿联云上的任意文件到内存（带大小上限）。仅用于共享标签 JSON 这类小文件；
+// token 过期（1010/1114）时清空本地会话并重试一次。
+export async function downloadBuffer(paths, remotePath, { maxBytes = 2 * 1024 * 1024, retry = true } = {}) {
+  const p = String(remotePath || '').trim()
+  if (!p.startsWith('/volume1/') || p.includes('\0') || p.split('/').some((s) => s === '..')) {
+    throw new Error('文件路径无效')
+  }
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) throw new Error('下载大小限制无效')
+  const cfg = getConfig(paths)
+  const base = baseUrl(cfg)
+  const token = await ensureToken(paths, cfg)
+  const u = new URL(base + '/ugreen/v1/filemgr/downloadFile')
+  u.searchParams.set('paths', p)
+  u.searchParams.set('token', token)
+  u.searchParams.set('coding', '1')
+  const { res } = await openHttpsStream(u.toString(), {
+    method: 'GET',
+    headers: {
+      'UG-Agent': 'PC/WEB',
+      'User-Feature': 'Windows',
+      Accept: '*/*',
+      'Accept-Encoding': 'identity',
+      Range: `bytes=0-${maxBytes}`,
+    },
+    timeout: 60000,
+  })
+  const status = res.statusCode || 0
+  const ct = String(res.headers['content-type'] || '')
+  if (status !== 200 && status !== 206) {
+    const body = await readAllLimited(res, 64 * 1024).catch(() => Buffer.alloc(0))
+    let json = null
+    try { json = JSON.parse(body.toString('utf8')) } catch { /* 不是 JSON */ }
+    if (json && (json.code === 1010 || json.code === 1114)) {
+      clearSession(paths)
+      if (retry) return downloadBuffer(paths, remotePath, { maxBytes, retry: false })
+    }
+    const msg = (json && (json.msg || json.message)) || (status === 401 || status === 403
+      ? '绿联云登录已失效，请到「设置 → 账号」重新登录'
+      : `读取云端文件失败（HTTP ${status}）`)
+    throw new Error(msg)
+  }
+  const buf = await readAllLimited(res, maxBytes)
+  const head = buf.subarray(0, 64).toString('utf8').trimStart().toLowerCase()
+  if (/text\/html|application\/zip/i.test(ct) || head.startsWith('<!doctype') || head.startsWith('<html')) {
+    throw new Error('读取云端文件失败：返回的不是文件内容（可能登录已失效）')
+  }
+  return buf
+}
+
+export async function downloadText(paths, remotePath, opts = {}) {
+  const buf = await downloadBuffer(paths, remotePath, opts)
+  return buf.toString('utf8')
 }

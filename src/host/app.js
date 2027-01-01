@@ -16,6 +16,7 @@ import { siteFetch, resolveProxyFor, clearSystemProxyCache } from './proxyFetch.
 import { listSearchHistory, addSearchHistory, removeSearchHistory } from './searchHistory.js'
 import * as ug from './ugreen.js'
 import * as upl from './uploads.js'
+import { FileTagsService } from './filetags.js'
 
 const CHANNELS = new Set([
   'app:version', 'settings:get', 'settings:set',
@@ -30,6 +31,7 @@ const CHANNELS = new Set([
   'files:list', 'tags:tagAll', 'files:trash',
   'engine:update', 'update:check', 'folders:list',
   'history:list', 'history:add', 'history:remove',
+  'filetags:get', 'filetags:sync', 'filetags:saveConfig', 'filetags:mutate', 'filetags:retry', 'filetags:exportCorrupt',
 ])
 
 export function detectSite(input) {
@@ -105,6 +107,7 @@ export class App {
       broadcast: (channel, args) => this.broadcast(channel, args),
       onDownloadDone: (task, settings) => { this._afterDownloadDone(task, settings).catch(() => {}) },
     })
+    this.fileTags = new FileTagsService(this.paths, ug, { onState: (state) => this.broadcast('filetags:state', state) })
     this._startHeartbeat()
     this._setupAutoSub()
     this._setupAutoUploadSweep()
@@ -529,11 +532,13 @@ export class App {
       case 'app:version': return this.versionInfo()
       case 'settings:get': return settings
       case 'settings:set': {
+        const beforeShared = JSON.stringify(this._settingsRaw.sharedTags)
         const next = applySettingsPatch(this._settingsRaw, args)
         writeJsonAtomic(this.paths.settingsFile, next)
         this._settingsRaw = loadSettings(this.paths)
         clearSystemProxyCache()
         this._setupAutoSub()
+        if (JSON.stringify(this._settingsRaw.sharedTags) !== beforeShared) this.fileTags.reset()
         return this._settings()
       }
       case 'auth:status': return await auth.authStatus(this.paths)
@@ -687,6 +692,16 @@ export class App {
       case 'history:list': return listSearchHistory(this.paths)
       case 'history:add': return addSearchHistory(this.paths, String(args.type || ''), args.url, args.meta)
       case 'history:remove': return removeSearchHistory(this.paths, String(args.type || ''), args.url)
+      case 'filetags:get': return this.fileTags.getState()
+      case 'filetags:sync': return await this.fileTags.syncNow()
+      case 'filetags:saveConfig': {
+        const state = this.fileTags.updateConfig(args && typeof args === 'object' ? args : {})
+        this._settingsRaw = loadSettings(this.paths)
+        return state
+      }
+      case 'filetags:mutate': return await this.fileTags.mutate(args && args.op !== undefined ? args.op : args)
+      case 'filetags:retry': return await this.fileTags.retryPending()
+      case 'filetags:exportCorrupt': return this.fileTags.exportCorrupt()
       default:
         throw new Error('未知频道：' + String(channel))
     }

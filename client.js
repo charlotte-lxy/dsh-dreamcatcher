@@ -47,10 +47,10 @@ var __dshDreamCatcherClient = (() => {
     apply: () => apply,
     inject: () => inject
   });
-  var React10 = __toESM(__require("react"), 1);
+  var React11 = __toESM(__require("react"), 1);
 
   // src/client/App.jsx
-  var React9 = __toESM(__require("react"), 1);
+  var React10 = __toESM(__require("react"), 1);
 
   // src/client/api.js
   var PREFIX = "/api/dsh-dreamcatcher";
@@ -122,11 +122,11 @@ var __dshDreamCatcherClient = (() => {
   function fmtDuration(sec) {
     const n = Math.max(0, Math.round(Number(sec) || 0));
     if (!n) return "—";
-    const h11 = Math.floor(n / 3600);
+    const h12 = Math.floor(n / 3600);
     const m = Math.floor(n % 3600 / 60);
     const s = n % 60;
     const two = (x) => String(x).padStart(2, "0");
-    return h11 > 0 ? `${h11}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+    return h12 > 0 ? `${h12}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
   }
   function fmtEta(sec) {
     const n = Number(sec);
@@ -172,6 +172,16 @@ var __dshDreamCatcherClient = (() => {
       label ? h("span", { className: "dc-field-label" }, label) : null,
       h("span", { className: "dc-field-ctl" }, children),
       hint ? h("span", { className: "dc-hint" }, hint) : null
+    );
+  }
+  function TextInput({ value, onChange, ...rest }) {
+    return h("input", { className: "dc-input", value: value ?? "", onChange: (e) => onChange && onChange(e.target.value), ...rest });
+  }
+  function Select({ value, onChange, options, ...rest }) {
+    return h(
+      "select",
+      { className: "dc-input dc-select", value, onChange: (e) => onChange && onChange(e.target.value), ...rest },
+      options.map((o) => h("option", { key: o.value, value: o.value }, o.label))
     );
   }
   function Checkbox({ checked, onChange, label, disabled, title }) {
@@ -256,6 +266,9 @@ var __dshDreamCatcherClient = (() => {
       return h("div", { className: "dc-thumb dc-thumb-empty", style }, h("span", null, "无封面"));
     }
     return h("img", { className: "dc-thumb", style: { ...style, borderRadius: radius }, src, alt: "", loading: "lazy", referrerPolicy: "no-referrer", onError: () => setBad(true) });
+  }
+  function Divider() {
+    return h("div", { className: "dc-divider" });
   }
 
   // src/client/icon.jsx
@@ -1715,9 +1728,924 @@ var __dshDreamCatcherClient = (() => {
     );
   }
 
-  // src/client/pages/SettingsPage.jsx
+  // src/client/pages/FileTagsPage.jsx
+  var React8 = __toESM(__require("react"), 1);
+
+  // src/client/pages/Dialogs.jsx
   var React7 = __toESM(__require("react"), 1);
   var h7 = React7.createElement;
+  function TaskRow({ t, onCancel, onRemove }) {
+    const active = t.status === "downloading" || t.status === "queued";
+    const tone = t.status === "done" ? "ok" : t.status === "failed" ? "danger" : t.status === "downloading" ? "brand" : "";
+    return h7(
+      "div",
+      { className: "dc-item", style: { flexWrap: "nowrap", alignItems: "flex-start" } },
+      h7(
+        "div",
+        { className: "dc-grow" },
+        h7(
+          "div",
+          { className: "dc-row", style: { gap: 6 } },
+          h7(Tag, { tone }, STATUS_TEXT[t.status] || t.status),
+          h7("span", { className: "dc-item-title", style: { display: "inline" } }, t.title || t.url || "（无标题）")
+        ),
+        active ? h7("div", { style: { margin: "6px 0 2px" } }, h7(Progress, { percent: t.percent })) : null,
+        active ? h7(
+          "div",
+          { className: "dc-item-sub" },
+          h7("span", null, fmtPercent(t.percent)),
+          t.total ? h7("span", null, `${fmtSize(t.bytes || 0)} / ${fmtSize(t.total)}`) : t.bytes ? h7("span", null, fmtSize(t.bytes)) : null,
+          t.speed ? h7("span", null, fmtSpeed(t.speed)) : null,
+          Number(t.eta) > 0 ? h7("span", null, `剩余 ${fmtEta(t.eta)}`) : null,
+          t.filename ? h7("span", { title: t.filename }, t.filename) : null
+        ) : h7(
+          "div",
+          { className: "dc-item-sub" },
+          h7("span", null, fmtTime(t.updated || t.created)),
+          t.warning ? h7("span", { style: { color: "#c2710c" } }, `⚠ ${t.warning}`) : null,
+          t.error ? h7("span", { style: { color: "#e5484d" }, title: t.error }, `✕ ${t.error}`) : null
+        )
+      ),
+      active ? h7(Btn, { size: "sm", variant: "danger", onClick: () => onCancel(t.id) }, "取消") : h7(Btn, { size: "sm", variant: "ghost", onClick: () => onRemove(t.id) }, "移除")
+    );
+  }
+  function UploadsPanel({ uploads, uploadProg, notify, onChanged }) {
+    const [busyId, setBusyId] = React7.useState("");
+    const [clearingLocal, setClearingLocal] = React7.useState("");
+    const [clearingAll, setClearingAll] = React7.useState(false);
+    const list = Array.isArray(uploads) ? uploads : [];
+    const prog = uploadProg && typeof uploadProg === "object" && uploadProg.phase ? uploadProg : null;
+    const progPercent = prog && Number(prog.total) > 0 ? Math.max(0, Math.min(100, (Number(prog.done) || 0) / Number(prog.total) * 100)) : 0;
+    const sync = async (t) => {
+      setBusyId(t.id);
+      try {
+        const res = await rpc("subs:sync", { key: t.subKey });
+        notify(res && res.message ? res.message : "云同步完成");
+        onChanged && onChanged();
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setBusyId("");
+      }
+    };
+    const clearLocal = async (t) => {
+      setClearingLocal(t.id);
+      try {
+        const res = await rpc("uploads:clearLocal", { id: t.id });
+        if (res && res.error) notify(`删除本地已上传文件：删除 ${res.deleted || 0} 个，保留 ${res.kept || 0} 个，失败 ${res.failed || 0} 个：${res.error}`, "error");
+        else notify(`已删除本地已上传文件 ${res && res.deleted || 0} 个（保留 ${res && res.kept || 0} 个未上传/大小不一致的文件）`);
+        onChanged && onChanged();
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setClearingLocal("");
+      }
+    };
+    const clearHistory = async () => {
+      setClearingAll(true);
+      try {
+        await rpc("uploads:clearHistory");
+        notify("已清除上传记录（云端文件与云同步设置保留）");
+        onChanged && onChanged();
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setClearingAll(false);
+      }
+    };
+    return h7(
+      React7.Fragment,
+      null,
+      prog ? h7(
+        "div",
+        { className: "dc-card dc-col", style: { gap: 6, marginBottom: 10 } },
+        h7(
+          "div",
+          { className: "dc-row", style: { gap: 6 } },
+          h7(Tag, { tone: prog.phase === "error" ? "danger" : prog.phase === "done" ? "ok" : "brand" }, prog.phase === "error" ? "上传失败" : prog.phase === "done" ? "已上传" : "上传中"),
+          h7("span", { className: "dc-item-title", style: { display: "inline" } }, prog.file || ""),
+          h7("span", { className: "dc-grow" }),
+          h7("span", { className: "dc-hint" }, prog.count ? `${Number(prog.index) || 1} / ${Number(prog.count)}` : "")
+        ),
+        h7(Progress, { percent: progPercent }),
+        h7(
+          "div",
+          { className: "dc-item-sub" },
+          h7("span", null, fmtPercent(progPercent)),
+          h7("span", null, `${fmtSize(prog.done || 0)} / ${fmtSize(prog.total || 0)}`),
+          prog.taskName ? h7("span", null, prog.taskName) : null,
+          prog.dest ? h7("span", { title: prog.dest }, prog.dest) : null,
+          prog.error ? h7("span", { style: { color: "#e5484d" } }, prog.error) : null
+        )
+      ) : null,
+      h7(
+        "div",
+        { className: "dc-row", style: { marginBottom: 8 } },
+        h7("span", { className: "dc-hint" }, "每个订阅的云同步配置显示在下方；可在「订阅设置」中开启或修改。"),
+        h7("span", { className: "dc-grow" }),
+        h7(Btn, { size: "sm", onClick: clearHistory, disabled: clearingAll || !list.some((t) => t.last) }, clearingAll ? h7(Spinner, null) : "清除上传记录")
+      ),
+      list.length ? h7(
+        "div",
+        { className: "dc-col", style: { gap: 8 } },
+        list.map((t) => h7(
+          "div",
+          { key: t.id, className: "dc-card dc-col", style: { gap: 6 } },
+          h7(
+            "div",
+            { className: "dc-row", style: { gap: 6, flexWrap: "wrap" } },
+            h7(Tag, { tone: t.mode === "auto" ? "ok" : "brand" }, t.mode === "auto" ? "自动上传" : "手动同步"),
+            h7("span", { className: "dc-item-title", style: { display: "inline" } }, t.subName || t.subKey),
+            t.deleteLocal ? h7(Tag, null, "上传后删本地") : null,
+            h7("span", { className: "dc-grow" }),
+            h7(Btn, { size: "sm", variant: "primary", disabled: !!busyId, onClick: () => sync(t) }, busyId === t.id ? h7(Spinner, { label: "上传中" }) : "立即同步"),
+            h7(Btn, { size: "sm", disabled: !!clearingLocal, onClick: () => clearLocal(t), title: "只删除云端存在同名同大小的本地文件" }, clearingLocal === t.id ? h7(Spinner, null) : "删除本地已上传文件")
+          ),
+          h7("div", { className: "dc-hint", style: { wordBreak: "break-all" } }, `上传位置：${t.dest}`),
+          t.last ? h7(
+            "div",
+            { className: "dc-item-sub" },
+            h7("span", null, `上次同步 ${fmtTime(t.last.at || t.lastRunAt)}`),
+            h7("span", null, `上传 ${t.last.uploaded || 0} 个 · 跳过 ${t.last.skipped || 0} 个 · 失败 ${t.last.failed || 0} 个`),
+            t.last.bytes ? h7("span", null, fmtSize(t.last.bytes)) : null,
+            t.last.error ? h7("span", { style: { color: "#e5484d" }, title: t.last.error }, t.last.error) : null
+          ) : h7("div", { className: "dc-hint" }, "尚未同步过")
+        ))
+      ) : h7("div", { className: "dc-empty" }, "暂无上传任务。可在「订阅设置」中开启云同步（绿联云）并选择上传位置。")
+    );
+  }
+  function TasksDialog({ tasks, uploads, uploadProg, notify, onClose, onUploadsChanged }) {
+    const [tab, setTab] = React7.useState("download");
+    const [filter, setFilter] = React7.useState("all");
+    const [busy, setBusy] = React7.useState(false);
+    const uploadsList = Array.isArray(uploads) ? uploads : [];
+    const running = tasks.filter((t) => t.status === "downloading" || t.status === "queued");
+    const history = tasks.filter((t) => !(t.status === "downloading" || t.status === "queued"));
+    const shownRunning = filter === "done" ? [] : running;
+    const shownHistory = filter === "downloading" ? [] : history;
+    const cancel = async (id) => {
+      try {
+        await rpc("video:cancel", { id });
+        notify("已请求取消下载");
+      } catch (e) {
+        notify(errText(e), "error");
+      }
+    };
+    const removeTask = async (id) => {
+      try {
+        await rpc("tasks:remove", { id });
+      } catch (e) {
+        notify(errText(e), "error");
+      }
+    };
+    const clearHistory = async () => {
+      setBusy(true);
+      try {
+        await rpc("tasks:clear");
+        notify("已清除历史记录（进行中的任务保留）");
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setBusy(false);
+      }
+    };
+    return h7(
+      Modal,
+      {
+        title: "任务列表",
+        onClose,
+        width: 780,
+        footer: h7(Btn, { onClick: onClose }, "关闭")
+      },
+      h7(
+        "div",
+        { className: "dc-row", style: { marginBottom: 10 } },
+        h7(SegTabs, {
+          value: tab,
+          onChange: setTab,
+          options: [{ value: "download", label: "下载", count: tasks.length }, { value: "upload", label: "上传", count: uploadsList.length }]
+        })
+      ),
+      tab === "upload" ? h7(UploadsPanel, { uploads: uploadsList, uploadProg, notify, onChanged: onUploadsChanged }) : h7(
+        React7.Fragment,
+        null,
+        h7(
+          "div",
+          { className: "dc-row", style: { marginBottom: 8 } },
+          h7(SegTabs, {
+            value: filter,
+            onChange: setFilter,
+            size: "sm",
+            options: [{ value: "all", label: "全部" }, { value: "downloading", label: "下载中" }, { value: "done", label: "已结束" }]
+          }),
+          h7("span", { className: "dc-grow" }),
+          h7(Btn, { size: "sm", onClick: clearHistory, disabled: busy || !history.length }, busy ? h7(Spinner, null) : "清除记录")
+        ),
+        shownRunning.length ? h7("div", { className: "dc-col", style: { gap: 0 } }, shownRunning.map((t) => h7(TaskRow, { key: t.id, t, onCancel: cancel, onRemove: removeTask }))) : null,
+        shownHistory.length ? h7("div", { className: "dc-col", style: { gap: 0 } }, shownHistory.slice(0, 200).map((t) => h7(TaskRow, { key: t.id, t, onCancel: cancel, onRemove: removeTask }))) : !shownRunning.length ? h7("div", { className: "dc-empty" }, filter === "all" ? "暂无下载任务" : "没有符合条件的任务") : null,
+        filter === "all" && running.length && !history.length ? h7("div", { className: "dc-hint", style: { marginTop: 6 } }, "历史记录会在任务结束后出现在这里。") : null,
+        history.length > 200 ? h7("div", { className: "dc-hint", style: { marginTop: 6 } }, "仅显示最近 200 条历史任务。") : null
+      )
+    );
+  }
+  function CloudDirPicker({ initialPath, onPick, onClose, notify }) {
+    const [cur, setCur] = React7.useState(initialPath || "/volume1");
+    const [dirs, setDirs] = React7.useState([]);
+    const [files, setFiles] = React7.useState([]);
+    const [loading, setLoading] = React7.useState(false);
+    const [err, setErr] = React7.useState("");
+    const [newName, setNewName] = React7.useState("");
+    const [making, setMaking] = React7.useState(false);
+    const load = React7.useCallback(async (p) => {
+      setLoading(true);
+      setErr("");
+      try {
+        const res = await rpc("ugreen:listDir", { path: p });
+        setCur(res && res.path ? res.path : p);
+        setDirs(res && res.dirs || []);
+        setFiles(res && res.files || []);
+      } catch (e) {
+        setErr(errText(e));
+        setDirs([]);
+        setFiles([]);
+      } finally {
+        setLoading(false);
+      }
+    }, []);
+    React7.useEffect(() => {
+      load(initialPath || "/volume1");
+    }, [initialPath, load]);
+    const join = (base, name) => base === "/" ? "/" + name : `${base}/${name}`;
+    const parentOf = (p) => {
+      const parts = String(p || "").split("/").filter(Boolean);
+      if (parts.length <= 1) return "/volume1";
+      return "/" + parts.slice(0, -1).join("/");
+    };
+    const mkdir = async () => {
+      const nm = String(newName || "").trim();
+      if (!nm) return notify("请输入文件夹名称", "error");
+      if (/[\\/:*?"<>|]/.test(nm)) return notify('文件夹名称不能包含 \\ / : * ? " < > |', "error");
+      if (cur === "/volume1") return notify("不能在共享根目录下新建：请先进入一个共享文件夹", "error");
+      setMaking(true);
+      try {
+        const target = join(cur, nm);
+        await rpc("ugreen:mkdir", { path: target });
+        notify(`已创建文件夹：${nm}`);
+        setNewName("");
+        await load(target);
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setMaking(false);
+      }
+    };
+    return h7(
+      Modal,
+      {
+        title: "选择上传位置（绿联云）",
+        onClose,
+        width: 560,
+        footer: h7(
+          React7.Fragment,
+          null,
+          h7(Btn, { onClick: onClose }, "取消"),
+          h7(Btn, { variant: "primary", onClick: () => {
+            onPick(cur);
+            onClose && onClose();
+          }, disabled: loading }, "选择当前目录")
+        )
+      },
+      h7(
+        "div",
+        { className: "dc-col", style: { gap: 10 } },
+        h7(
+          "div",
+          { className: "dc-row", style: { gap: 6 } },
+          h7("span", { className: "dc-hint", style: { flex: "1 1 auto", wordBreak: "break-all", fontWeight: 600 } }, cur),
+          h7(Btn, { size: "sm", onClick: () => load(parentOf(cur)), disabled: loading || cur === "/volume1" }, "上一级")
+        ),
+        h7(
+          "div",
+          { className: "dc-row", style: { gap: 6 } },
+          h7("input", {
+            className: "dc-input",
+            style: { flex: "1 1 auto" },
+            placeholder: "新建文件夹名称",
+            value: newName,
+            maxLength: 80,
+            onChange: (e) => setNewName(e.target.value),
+            onKeyDown: (e) => {
+              if (e.key === "Enter") mkdir();
+            }
+          }),
+          h7(Btn, { size: "sm", onClick: mkdir, disabled: making || loading || cur === "/volume1" }, making ? h7(Spinner, null) : "新建文件夹")
+        ),
+        h7("div", { className: "dc-hint" }, "顶部为个人 / 共享根目录；进入共享文件夹后可新建子文件夹。"),
+        err ? h7(Notice, { tone: "error" }, err) : null,
+        loading ? h7("div", { className: "dc-empty" }, h7(Spinner, { label: "正在读取目录…" })) : dirs.length ? h7(
+          "div",
+          { className: "dc-col", style: { gap: 2, maxHeight: 300, overflow: "auto" } },
+          dirs.map((d) => h7("button", {
+            key: d.path || d.name,
+            type: "button",
+            title: d.path || d.name,
+            style: { textAlign: "left", cursor: "pointer", border: "none", background: "transparent", color: "inherit", padding: "8px 10px", borderRadius: 6, fontSize: 13 },
+            onClick: () => load(d.path || join(cur, d.name))
+          }, `📁 ${d.name}`))
+        ) : h7("div", { className: "dc-empty" }, "此目录下没有子文件夹（可直接点击「选择当前目录」）"),
+        h7("div", { className: "dc-hint" }, `只显示文件夹（此处另有 ${files.length} 个文件未显示）。`)
+      )
+    );
+  }
+  function SubSettingsDialog({ sub, notify, onClose, onSaved }) {
+    const [name, setName] = React7.useState(sub.name || "");
+    const [filter, setFilter] = React7.useState(sub.filter || "all");
+    const [latestOnly, setLatestOnly] = React7.useState(!!sub.latestOnly);
+    const [autoDownload, setAutoDownload] = React7.useState(!!sub.autoDownload);
+    const [busy, setBusy] = React7.useState(false);
+    const [cloudOn, setCloudOn] = React7.useState(!!(sub.cloud && sub.cloud.provider === "ugreen"));
+    const [dest, setDest] = React7.useState(sub.cloud && sub.cloud.dest || "");
+    const [autoUpload, setAutoUpload] = React7.useState(!!(sub.cloud && sub.cloud.autoUpload));
+    const [deleteLocal, setDeleteLocal] = React7.useState(!!(sub.cloud && sub.cloud.deleteLocal));
+    const [ug, setUg] = React7.useState(null);
+    const [ugStatus, setUgStatus] = React7.useState(null);
+    const [pickerOpen, setPickerOpen] = React7.useState(false);
+    React7.useEffect(() => {
+      let alive = true;
+      rpc("ugreen:config").then((res) => {
+        if (alive) {
+          setUg(res && res.config);
+          setUgStatus(res && res.status);
+        }
+      }).catch(() => {
+        if (alive) setUgStatus({ ok: false, error: "无法读取绿联云配置" });
+      });
+      return () => {
+        alive = false;
+      };
+    }, []);
+    const save = async () => {
+      if (!name.trim()) return notify("订阅名称不能为空", "error");
+      if (cloudOn && !String(dest || "").trim()) return notify("请先在「云同步（绿联云）」中选择上传位置", "error");
+      setBusy(true);
+      try {
+        const cloud = cloudOn ? { provider: "ugreen", dest: String(dest).trim(), autoUpload: !!autoUpload, deleteLocal: !!deleteLocal } : null;
+        await rpc("subs:settings", {
+          key: sub.key,
+          name: name.trim(),
+          filter,
+          latestOnly: sub.site === "bilibili" ? latestOnly : false,
+          autoDownload,
+          cloud
+        });
+        notify("订阅设置已保存");
+        onSaved && onSaved();
+        onClose && onClose();
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setBusy(false);
+      }
+    };
+    return h7(
+      React7.Fragment,
+      null,
+      h7(
+        Modal,
+        {
+          title: "订阅设置",
+          onClose,
+          width: 520,
+          footer: h7(
+            React7.Fragment,
+            null,
+            h7(Btn, { onClick: onClose }, "取消"),
+            h7(Btn, { variant: "primary", onClick: save, disabled: busy }, busy ? h7(Spinner, null) : "保存")
+          )
+        },
+        h7(
+          "div",
+          { className: "dc-col", style: { gap: 12 } },
+          h7(
+            Field,
+            { label: "订阅名称", hint: "最多 60 个字符" },
+            h7("input", { className: "dc-input", value: name, maxLength: 60, onChange: (e) => setName(e.target.value) })
+          ),
+          h7(
+            Field,
+            { label: "更新范围" },
+            h7(
+              "select",
+              { className: "dc-input dc-select", value: filter, onChange: (e) => setFilter(e.target.value) },
+              h7("option", { value: "all" }, "全部视频"),
+              h7("option", { value: "normal" }, "仅普通视频"),
+              h7("option", { value: "charging" }, "仅充电视频")
+            )
+          ),
+          sub.site === "bilibili" ? h7(
+            "div",
+            { className: "dc-col", style: { gap: 4 } },
+            h7(Checkbox, { checked: latestOnly, onChange: setLatestOnly, label: "仅拉取最新视频（遇到已下载 / 已忽略的视频即停止向前翻页）" }),
+            h7("span", { className: "dc-hint" }, "开启后可减少请求；关闭时会翻完整个列表以发现所有待下载视频。")
+          ) : h7("div", { className: "dc-hint" }, "「仅拉取最新视频」仅 B 站 UP 主订阅可用。"),
+          h7(
+            "div",
+            { className: "dc-col", style: { gap: 4 } },
+            h7(Checkbox, { checked: autoDownload, onChange: setAutoDownload, label: "发现新视频时自动下载" }),
+            h7("span", { className: "dc-hint" }, "后台自动检测需在「设置 → 订阅下载」中开启；检测间隔也在那里设置。")
+          ),
+          h7(
+            Field,
+            { label: "云同步（绿联云）" },
+            h7(
+              "div",
+              { className: "dc-col", style: { gap: 6 } },
+              h7(Checkbox, { checked: cloudOn, onChange: setCloudOn, label: "开启云同步：把该订阅已下载的媒体上传到绿联云" }),
+              cloudOn ? h7(
+                React7.Fragment,
+                null,
+                h7(
+                  "div",
+                  { className: "dc-hint" },
+                  ug && ug.hasPassword ? `绿联云账号：${ug.username || "（未填）"}（${ugStatus && ugStatus.ok ? "已登录" : "未登录：" + (ugStatus && ugStatus.error || "请先在设置中登录")}）` : "尚未配置绿联云账号：请先到「设置 → 账号管理 → 绿联云」填写账号并登录。"
+                ),
+                h7(
+                  "div",
+                  { className: "dc-row", style: { gap: 6 } },
+                  h7("input", { className: "dc-input", style: { flex: "1 1 auto" }, value: dest, placeholder: "上传位置（请在右侧选择）", readOnly: true, title: dest }),
+                  h7(Btn, { size: "sm", onClick: () => setPickerOpen(true) }, "浏览目录…")
+                ),
+                h7(Checkbox, { checked: autoUpload, onChange: setAutoUpload, label: "下载完成后自动上传新完成的视频" }),
+                h7(Checkbox, { checked: deleteLocal, onChange: setDeleteLocal, label: "上传成功后删除本地文件" }),
+                h7("span", { className: "dc-hint" }, "同名同大小视为已上传，自动跳过；展开订阅卡片后可用「立即同步」。")
+              ) : h7("span", { className: "dc-hint" }, "关闭后保存会删除该订阅的云同步设置；已上传到云端和本地的文件不受影响。")
+            )
+          ),
+          sub.ignored && sub.ignored.length ? h7("div", { className: "dc-hint" }, `该订阅有 ${sub.ignored.length} 个已忽略的视频，可在订阅详情中恢复。`) : null
+        )
+      ),
+      pickerOpen ? h7(CloudDirPicker, {
+        initialPath: dest || "/volume1",
+        notify,
+        onClose: () => setPickerOpen(false),
+        onPick: (p) => {
+          setDest(p);
+          setCloudOn(true);
+        }
+      }) : null
+    );
+  }
+
+  // src/client/pages/FileTagsPage.jsx
+  var h8 = React8.createElement;
+  var DEFAULT_COLOR = "#4f8cff";
+  var PALETTE = ["#4f8cff", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#06b6d4", "#ec4899", "#64748b"];
+  var SYNC_TEXT = { disabled: "未启用", syncing: "同步中…", synced: "已同步", error: "出错了", corrupt: "文件损坏", idle: "尚未同步" };
+  function Dot({ color, size = 10 }) {
+    return h8("span", { style: { display: "inline-block", width: size, height: size, borderRadius: "50%", background: color || DEFAULT_COLOR, flex: "0 0 auto" } });
+  }
+  function TargetPicker({ initialPath, onPick, onClose }) {
+    const [data, setData] = React8.useState({ path: initialPath || "/volume1", dirs: [], files: [] });
+    const [loading, setLoading] = React8.useState(false);
+    const [err, setErr] = React8.useState("");
+    const load = React8.useCallback(async (p) => {
+      setLoading(true);
+      setErr("");
+      try {
+        const res = await rpc("ugreen:listDir", { path: p });
+        setData({ path: res && res.path || p, dirs: res && res.dirs || [], files: res && res.files || [] });
+      } catch (e) {
+        setErr(errText(e));
+      } finally {
+        setLoading(false);
+      }
+    }, []);
+    React8.useEffect(() => {
+      load(initialPath || "/volume1");
+    }, [initialPath, load]);
+    const parentOf = (p) => {
+      const parts = String(p || "").split("/").filter(Boolean);
+      if (parts.length <= 1) return "/volume1";
+      return "/" + parts.slice(0, -1).join("/");
+    };
+    const pick = (t) => {
+      onPick(t);
+      onClose && onClose();
+    };
+    const cur = data.path;
+    return h8(
+      Modal,
+      {
+        title: "选择文件或目录（绿联云）",
+        onClose,
+        width: 620,
+        footer: h8(
+          React8.Fragment,
+          null,
+          h8(Btn, { onClick: onClose }, "取消"),
+          h8(Btn, { variant: "primary", disabled: loading || !cur, onClick: () => pick({ kind: "directory", path: cur }) }, "选择当前目录")
+        )
+      },
+      h8(
+        "div",
+        { className: "dc-col", style: { gap: 10 } },
+        h8(
+          "div",
+          { className: "dc-row", style: { gap: 6 } },
+          h8("span", { className: "dc-hint", style: { flex: "1 1 auto", wordBreak: "break-all", fontWeight: 600 } }, cur),
+          h8(Btn, { size: "sm", onClick: () => load(parentOf(cur)), disabled: loading || cur === "/volume1" }, "上一级")
+        ),
+        h8("div", { className: "dc-hint" }, "点击目录进入；点击文件把该文件作为标签目标；点底部按钮把当前目录作为标签目标。"),
+        err ? h8(Notice, { tone: "error" }, err) : null,
+        loading ? h8("div", { className: "dc-empty" }, h8(Spinner, { label: "正在读取目录…" })) : data.dirs.length || data.files.length ? h8(
+          "div",
+          { className: "dc-col", style: { gap: 2, maxHeight: 340, overflow: "auto" } },
+          data.dirs.map((d) => h8("button", {
+            key: "d:" + (d.path || d.name),
+            type: "button",
+            title: d.path || d.name,
+            style: { textAlign: "left", cursor: "pointer", border: "none", background: "transparent", color: "inherit", padding: "7px 10px", borderRadius: 6, fontSize: 13 },
+            onClick: () => load(d.path || `${cur}/${d.name}`)
+          }, `📁 ${d.name}`)),
+          data.files.map((f) => h8(
+            "button",
+            {
+              key: "f:" + (f.path || f.name),
+              type: "button",
+              title: f.path || f.name,
+              style: { textAlign: "left", cursor: "pointer", border: "none", background: "transparent", color: "inherit", padding: "7px 10px", borderRadius: 6, fontSize: 13, display: "flex", gap: 8 },
+              onClick: () => pick({ kind: "file", path: f.path || `${cur}/${f.name}` })
+            },
+            h8("span", { style: { flex: "1 1 auto", wordBreak: "break-all" } }, `📄 ${f.name}`),
+            h8("span", { className: "dc-hint" }, fmtSize(f.size))
+          ))
+        ) : h8("div", { className: "dc-empty" }, "此目录为空（可把当前目录本身作为标签目标）")
+      )
+    );
+  }
+  function FileTagsPage({ notify }) {
+    const [st, setSt] = React8.useState(null);
+    const [form, setForm] = React8.useState({ enabled: false, dir: "", fileName: "shared-tags.json", syncIntervalSec: 60, deviceName: "" });
+    const [loading, setLoading] = React8.useState(true);
+    const [saving, setSaving] = React8.useState(false);
+    const [syncing, setSyncing] = React8.useState(false);
+    const [busy, setBusy] = React8.useState("");
+    const [dirOpen, setDirOpen] = React8.useState(false);
+    const [targetOpen, setTargetOpen] = React8.useState(false);
+    const [target, setTarget] = React8.useState(null);
+    const [newName, setNewName] = React8.useState("");
+    const [newColor, setNewColor] = React8.useState(DEFAULT_COLOR);
+    const [editingId, setEditingId] = React8.useState(null);
+    const [editName, setEditName] = React8.useState("");
+    const [delTag, setDelTag] = React8.useState(null);
+    const [attachId, setAttachId] = React8.useState("");
+    const [err, setErr] = React8.useState("");
+    const syncForm = React8.useCallback((s) => {
+      if (!s || !s.config) return;
+      setForm({ enabled: !!s.config.enabled, dir: s.config.dir || "", fileName: s.config.fileName || "shared-tags.json", syncIntervalSec: s.config.syncIntervalSec || 60, deviceName: s.config.deviceName || "" });
+    }, []);
+    const load = React8.useCallback(async () => {
+      setLoading(true);
+      setErr("");
+      try {
+        const s = await rpc("filetags:get");
+        setSt(s);
+        syncForm(s);
+      } catch (e) {
+        setErr(errText(e));
+      } finally {
+        setLoading(false);
+      }
+    }, [syncForm]);
+    React8.useEffect(() => {
+      load();
+      const off = subscribeEvents((channel, args) => {
+        if (channel === "filetags:state" && args) setSt(args);
+      });
+      return off;
+    }, [load]);
+    const config = st && st.config || {};
+    const store = st && st.store || { tags: [], assignments: [], revision: 0, deviceNames: {} };
+    const liveTags = (store.tags || []).filter((t) => !t.deletedAt);
+    const liveAssign = (store.assignments || []).filter((a) => !a.deletedAt);
+    const tagName = (id) => {
+      const t = liveTags.find((x) => x.id === id);
+      return t ? t.name : "已删除标签";
+    };
+    const tagColor = (id) => {
+      const t = liveTags.find((x) => x.id === id);
+      return t ? t.color : "#94a3b8";
+    };
+    const syncState = st && st.sync && st.sync.state || "idle";
+    const corrupt = !!(st && st.corrupt);
+    const targetAssign = target ? liveAssign.filter((a) => a.target && a.target.kind === target.kind && a.target.path === target.path) : [];
+    const attachable = liveTags.filter((t) => !targetAssign.some((a) => a.tagId === t.id));
+    const attachOptions = [{ value: "", label: "选择要附加的标签…" }].concat(attachable.map((t) => ({ value: t.id, label: t.name })));
+    const run = async (key, fn, okMsg) => {
+      setBusy(key);
+      try {
+        const res = await fn();
+        if (res && typeof res === "object" && ("sync" in res || "config" in res)) {
+          setSt(res);
+          syncForm(res);
+        }
+        if (okMsg) notify(okMsg);
+        return res;
+      } catch (e) {
+        notify(errText(e), "error");
+        return null;
+      } finally {
+        setBusy("");
+      }
+    };
+    const saveConfig = async () => {
+      setSaving(true);
+      try {
+        const res = await rpc("filetags:saveConfig", {
+          enabled: !!form.enabled,
+          dir: String(form.dir || "").trim(),
+          syncIntervalSec: Number(form.syncIntervalSec) || 60,
+          deviceName: String(form.deviceName || "").trim()
+        });
+        setSt(res);
+        syncForm(res);
+        notify("共享标签配置已保存");
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setSaving(false);
+      }
+    };
+    const syncNow = async () => {
+      setSyncing(true);
+      try {
+        const res = await rpc("filetags:sync");
+        setSt(res);
+        const state = res && res.sync && res.sync.state;
+        if (state === "error") notify(res.sync && res.sync.error || "同步失败", "error");
+        else if (state === "corrupt") notify("共享标签文件损坏，已停止同步且未覆盖远端文件", "error");
+        else notify("共享标签已同步");
+      } catch (e) {
+        notify(errText(e), "error");
+      } finally {
+        setSyncing(false);
+      }
+    };
+    const mutate = (op, okMsg) => run("mutate", () => rpc("filetags:mutate", { op }), okMsg);
+    const createTag = async () => {
+      const name = newName.trim();
+      if (!name) return notify("请输入标签名称", "error");
+      const r = await mutate({ type: "createTag", name, color: newColor });
+      if (r) {
+        setNewName("");
+        notify(`已创建标签「${name}」`);
+      }
+    };
+    const renameTag = async (t) => {
+      const name = editName.trim();
+      if (!name) return notify("请输入标签名称", "error");
+      const r = await mutate({ type: "updateTag", id: t.id, name });
+      if (r) {
+        setEditingId(null);
+        notify(`标签已改名为「${name}」`);
+      }
+    };
+    const recolorTag = async (t, color) => {
+      if (!color || color.toLowerCase() === String(t.color || "").toLowerCase()) return;
+      await mutate({ type: "updateTag", id: t.id, color });
+    };
+    const removeTag = async (t) => {
+      const r = await mutate({ type: "deleteTag", id: t.id });
+      if (r) {
+        setDelTag(null);
+        notify(`已删除标签「${t.name}」及其全部分配`);
+      }
+    };
+    const attachTag = async (t) => {
+      if (!target || !t) return notify("请先选择目标并选择标签", "error");
+      const r = await mutate({ type: "attachTag", target, tagId: t.id });
+      if (r) {
+        setAttachId("");
+        notify("已附加标签");
+      }
+    };
+    const detach = (a) => mutate({ type: "detachTag", target: a.target, tagId: a.tagId }, "已移除标签");
+    if (loading) return h8("div", { className: "dc-page" }, h8("div", { className: "dc-empty" }, h8(Spinner, { label: "正在读取共享文件标签…" })));
+    if (err) {
+      return h8(
+        "div",
+        { className: "dc-page" },
+        h8(Notice, { tone: "error" }, `读取共享文件标签失败：${err}`),
+        h8("div", { className: "dc-row" }, h8(Btn, { onClick: load }, "重试"))
+      );
+    }
+    if (!st) return h8("div", { className: "dc-page" }, h8(Empty));
+    const attachedTag = attachable.find((t) => t.id === attachId) || null;
+    return h8(
+      "div",
+      { className: "dc-page" },
+      h8("div", { className: "dc-h2" }, "共享文件标签"),
+      h8("div", { className: "dc-hint" }, "把文件或目录的标签保存在绿联云共享目录的一个 JSON 文件里，多台电脑打开共享标签即可看到同一份标签。冲突时自动重读并重放本机操作，不会把未确认的修改当成功。"),
+      !st.configured ? h8(Notice, { tone: "warn" }, "尚未配置绿联云账号：请先到「设置 → 账号」填写绿联云账号并登录，然后回到本页同步。") : null,
+      corrupt ? h8(Notice, { tone: "error" }, "共享标签文件已损坏：同步/修改已停止，不会覆盖远端文件。请先修复或替换远端文件，再点「立即同步」；也可以导出原始损坏内容备份。") : null,
+      st.pending ? h8(Notice, { tone: "warn" }, `有未确认的修改待重试：${st.pending.type || "修改"}${st.pending.name ? `「${st.pending.name}」` : ""}。`) : null,
+      st.sync && st.sync.error && syncState !== "corrupt" ? h8(Notice, { tone: "error" }, `同步出错：${st.sync.error}`) : null,
+      h8(
+        "div",
+        { className: "dc-card" },
+        h8(
+          "div",
+          { className: "dc-card-head" },
+          h8("div", { className: "dc-h3" }, "同步状态"),
+          h8(Tag, { tone: syncState === "synced" ? "ok" : syncState === "error" || syncState === "corrupt" ? "danger" : syncState === "disabled" ? "" : "warn" }, SYNC_TEXT[syncState] || syncState)
+        ),
+        h8(
+          "div",
+          { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center" } },
+          h8("span", { className: "dc-small" }, "当前版本 revision：", h8("b", null, String(store.revision || 0))),
+          h8("span", { className: "dc-small" }, `标签 ${liveTags.length} 个 · 分配 ${liveAssign.length} 条`),
+          h8("span", { className: "dc-small dc-muted" }, `上次同步：${st.sync && st.sync.lastSyncAt ? fmtTime(st.sync.lastSyncAt) : "—"}`),
+          h8("span", { className: "dc-grow" }),
+          h8(Btn, { variant: "primary", size: "sm", disabled: syncing || syncState === "syncing" || !config.enabled || !config.dir || !st.configured, onClick: syncNow }, syncing || syncState === "syncing" ? h8(Spinner, { label: "同步中…" }) : "立即同步"),
+          st.pending ? h8(Btn, { size: "sm", disabled: busy === "mutate" || syncing, onClick: () => run("mutate", () => rpc("filetags:retry"), "待重试的修改已重试") }, busy === "mutate" ? h8(Spinner, { label: "重试中…" }) : "重试待确认修改") : null,
+          corrupt ? h8(Btn, { size: "sm", onClick: () => run("corrupt", () => rpc("filetags:exportCorrupt"), "已导出损坏文件内容") }, "导出损坏内容") : null
+        )
+      ),
+      h8(
+        "div",
+        { className: "dc-card" },
+        h8("div", { className: "dc-card-head" }, h8("div", { className: "dc-h3" }, "基本配置")),
+        h8(
+          "div",
+          { className: "dc-col", style: { gap: 10 } },
+          h8(Checkbox, { checked: !!form.enabled, label: "启用共享文件标签（在共享目录读写 shared-tags.json）", onChange: (v) => setForm({ ...form, enabled: v }) }),
+          h8(
+            Field,
+            { label: "共享标签目录", hint: "选择绿联云里的共享文件夹（例如 影音库/DreamCatcherTags）。目录下的 shared-tags.json 由插件自动创建与更新。" },
+            h8(
+              "div",
+              { className: "dc-row", style: { gap: 8 } },
+              h8("span", { className: "dc-hint", style: { flex: "1 1 auto", wordBreak: "break-all", fontWeight: 600 } }, form.dir || "（未选择）"),
+              h8(Btn, { size: "sm", onClick: () => setDirOpen(true) }, "选择共享目录")
+            )
+          ),
+          h8(
+            "div",
+            { className: "dc-row", style: { gap: 12, flexWrap: "wrap" } },
+            h8(Field, { label: "文件名" }, h8(TextInput, { value: form.fileName || "shared-tags.json", disabled: true, style: { width: 200 } })),
+            h8(Field, { label: "自动同步间隔（秒）" }, h8(TextInput, { type: "number", min: 5, max: 3600, value: String(form.syncIntervalSec), style: { width: 110 }, onChange: (v) => setForm({ ...form, syncIntervalSec: Number(v) || 0 }) })),
+            h8(Field, { label: "本机设备名" }, h8(TextInput, { value: form.deviceName, maxLength: 40, placeholder: "例如 客厅电脑", style: { width: 180 }, onChange: (v) => setForm({ ...form, deviceName: v }) }))
+          ),
+          h8("div", { className: "dc-hint" }, `本机设备 ID：${config.deviceId || "（保存后生成）"}（只读）`),
+          h8(
+            "div",
+            { className: "dc-row" },
+            h8(Btn, { variant: "primary", disabled: saving || busy === "mutate", onClick: saveConfig }, saving ? h8(Spinner, { label: "保存中…" }) : "保存配置"),
+            h8("span", { className: "dc-hint" }, "保存后生效；启用后可在上面点「立即同步」。")
+          )
+        )
+      ),
+      h8(
+        "div",
+        { className: "dc-card" },
+        h8("div", { className: "dc-card-head" }, h8("div", { className: "dc-h3" }, "标签")),
+        h8(
+          "div",
+          { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center" } },
+          h8("input", { className: "dc-input", style: { flex: "1 1 160px", minWidth: 140 }, placeholder: "新标签名称（最多 40 字）", maxLength: 40, value: newName, onChange: (e) => setNewName(e.target.value), onKeyDown: (e) => {
+            if (e.key === "Enter") createTag();
+          } }),
+          h8("input", { type: "color", value: newColor, onChange: (e) => setNewColor(e.target.value), title: "标签颜色", style: { width: 40, height: 34, padding: 2, borderRadius: 6, border: "1px solid var(--dsw-alias-border-l2, #3a3a3a)", background: "transparent", cursor: "pointer" } }),
+          h8(Btn, { variant: "primary", onClick: createTag, disabled: busy === "mutate" }, busy === "mutate" ? h8(Spinner, { label: "提交中…" }) : "新建标签")
+        ),
+        h8(
+          "div",
+          { className: "dc-row", style: { gap: 6, flexWrap: "wrap", marginTop: 8 } },
+          PALETTE.map((c) => h8("button", { key: c, type: "button", title: "选择颜色 " + c, onClick: () => setNewColor(c), style: { width: 20, height: 20, borderRadius: "50%", background: c, border: newColor.toLowerCase() === c ? "2px solid var(--dsw-alias-label-primary, #e5e5e5)" : "1px solid transparent", cursor: "pointer", padding: 0 } }))
+        ),
+        h8(Divider),
+        liveTags.length ? h8(
+          "div",
+          { className: "dc-col", style: { gap: 4 } },
+          liveTags.map((t) => h8(
+            "div",
+            { key: t.id, className: "dc-row dc-file-row", style: { gap: 8, alignItems: "center" } },
+            h8(Dot, { color: t.color }),
+            editingId === t.id ? h8(
+              React8.Fragment,
+              null,
+              h8(TextInput, { value: editName, maxLength: 40, style: { width: 180 }, onChange: setEditName }),
+              h8(Btn, { size: "sm", variant: "primary", onClick: () => renameTag(t), disabled: busy === "mutate" }, "保存"),
+              h8(Btn, { size: "sm", onClick: () => setEditingId(null) }, "取消")
+            ) : h8("span", { className: "dc-file-name", style: { flex: "1 1 auto" } }, t.name),
+            h8("span", { className: "dc-hint" }, t.color),
+            h8("input", { type: "color", value: t.color, title: "修改颜色", onChange: (e) => {
+              recolorTag(t, e.target.value);
+            }, style: { width: 32, height: 26, padding: 1, borderRadius: 5, border: "1px solid var(--dsw-alias-border-l2, #3a3a3a)", background: "transparent", cursor: "pointer" } }),
+            editingId === t.id ? null : h8(Btn, { size: "sm", onClick: () => {
+              setEditingId(t.id);
+              setEditName(t.name);
+            }, disabled: busy === "mutate" }, "改名"),
+            h8(Btn, { size: "sm", variant: "danger", onClick: () => setDelTag(t), disabled: busy === "mutate" }, "删除")
+          ))
+        ) : h8("div", { className: "dc-empty" }, "还没有标签。先在上面创建一个，然后选择文件或目录给它附加标签。")
+      ),
+      h8(
+        "div",
+        { className: "dc-card" },
+        h8("div", { className: "dc-card-head" }, h8("div", { className: "dc-h3" }, "给文件 / 目录打标签")),
+        h8(
+          "div",
+          { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center" } },
+          h8(
+            "span",
+            { className: "dc-hint", style: { flex: "1 1 auto", wordBreak: "break-all" } },
+            target ? `${target.kind === "directory" ? "📁 目录" : "📄 文件"}：${target.path}` : "尚未选择目标文件或目录"
+          ),
+          h8(Btn, { size: "sm", onClick: () => setTargetOpen(true) }, "选择文件或目录"),
+          target ? h8(Btn, { size: "sm", onClick: () => {
+            setTarget(null);
+            setAttachId("");
+          } }, "清除选择") : null
+        ),
+        target ? h8(
+          React8.Fragment,
+          null,
+          h8(
+            "div",
+            { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 } },
+            h8("span", { className: "dc-hint" }, "当前标签："),
+            targetAssign.length ? targetAssign.map((a) => h8(
+              "span",
+              { key: a.id, className: "dc-tag", style: { display: "inline-flex", alignItems: "center", gap: 6 } },
+              h8(Dot, { color: tagColor(a.tagId), size: 8 }),
+              tagName(a.tagId),
+              h8("button", { type: "button", title: "移除此标签", onClick: () => detach(a), style: { border: "none", background: "transparent", color: "inherit", cursor: "pointer", padding: 0, fontSize: 12 } }, "✕")
+            )) : h8("span", { className: "dc-hint" }, "（无）")
+          ),
+          h8(
+            "div",
+            { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 } },
+            attachable.length ? h8(
+              React8.Fragment,
+              null,
+              h8(Select, { value: attachId, options: attachOptions, style: { width: 220 }, onChange: setAttachId }),
+              h8(Btn, { size: "sm", variant: "primary", disabled: busy === "mutate", onClick: () => attachTag(attachedTag) }, busy === "mutate" ? h8(Spinner, { label: "提交中…" }) : "附加标签")
+            ) : h8("span", { className: "dc-hint" }, liveTags.length ? "所有标签都已附加到此目标。" : "请先创建标签。")
+          )
+        ) : null
+      ),
+      h8(
+        "div",
+        { className: "dc-card" },
+        h8("div", { className: "dc-card-head" }, h8("div", { className: "dc-h3" }, `全部标签分配（${liveAssign.length}）`)),
+        liveAssign.length ? h8(
+          "div",
+          { className: "dc-col", style: { gap: 4, maxHeight: 360, overflow: "auto" } },
+          liveAssign.map((a) => h8(
+            "div",
+            { key: a.id, className: "dc-row dc-file-row", style: { gap: 8, alignItems: "center" } },
+            h8("span", { className: "dc-hint", style: { flex: "0 0 auto" } }, a.target && a.target.kind === "directory" ? "📁" : "📄"),
+            h8("span", { className: "dc-file-name", style: { flex: "1 1 auto", wordBreak: "break-all" } }, a.target && a.target.path || "—"),
+            h8(Dot, { color: tagColor(a.tagId), size: 8 }),
+            h8("span", { className: "dc-tag" }, tagName(a.tagId)),
+            h8(Btn, { size: "sm", variant: "ghost", onClick: () => detach(a), disabled: busy === "mutate" }, "移除")
+          ))
+        ) : h8("div", { className: "dc-empty" }, "还没有给任何文件或目录打标签。")
+      ),
+      dirOpen ? h8(CloudDirPicker, {
+        initialPath: form.dir || "/volume1",
+        notify,
+        onClose: () => setDirOpen(false),
+        onPick: (p) => {
+          setForm({ ...form, dir: p });
+        }
+      }) : null,
+      targetOpen ? h8(TargetPicker, {
+        initialPath: config.dir && String(config.dir).replace(/\/+$/, "") || "/volume1",
+        onClose: () => setTargetOpen(false),
+        onPick: (t) => {
+          setTarget(t);
+          setAttachId("");
+        }
+      }) : null,
+      delTag ? h8(Modal, {
+        title: `删除标签「${delTag.name}」？`,
+        onClose: () => setDelTag(null),
+        width: 440,
+        footer: h8(
+          React8.Fragment,
+          null,
+          h8(Btn, { onClick: () => setDelTag(null) }, "取消"),
+          h8(Btn, { variant: "danger", disabled: busy === "mutate", onClick: () => removeTag(delTag) }, busy === "mutate" ? h8(Spinner, { label: "删除中…" }) : "确认删除")
+        )
+      }, h8("div", { className: "dc-hint" }, "删除会同时移除这个标签在所有文件/目录上的分配，并写入共享标签库；已同步到其它电脑后不可恢复。")) : null
+    );
+  }
+
+  // src/client/pages/SettingsPage.jsx
+  var React9 = __toESM(__require("react"), 1);
+  var h9 = React9.createElement;
   function clampPercent(p) {
     const n = Number(p);
     if (!Number.isFinite(n)) return null;
@@ -1746,16 +2674,16 @@ var __dshDreamCatcherClient = (() => {
     if (percent != null && (phase === "download" || phase === "done" || received > 0)) parts.push(fmtPercent(percent));
     if (speed > 0) parts.push(fmtSpeed(speed));
     if (phase === "download" && speed > 0 && Number.isFinite(eta) && eta >= 0) parts.push(`剩余 ${fmtEta(eta)}`);
-    return h7(
+    return h9(
       "div",
       { className: "dc-col", style: { gap: 6 } },
-      h7(
+      h9(
         "div",
         { className: "dc-hint", style: { display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" } },
-        h7("span", null, title),
-        h7("span", null, parts.join(" · "))
+        h9("span", null, title),
+        h9("span", null, parts.join(" · "))
       ),
-      h7(Progress, { percent: percent != null ? percent : phase === "done" || phase === "complete" ? 100 : 0 })
+      h9(Progress, { percent: percent != null ? percent : phase === "done" || phase === "complete" ? 100 : 0 })
     );
   }
   function toQrImage(res) {
@@ -1766,13 +2694,13 @@ var __dshDreamCatcherClient = (() => {
     return image;
   }
   function QRDialog({ notify, onClose, onLoggedIn }) {
-    const [qr, setQr] = React7.useState(null);
-    const [state, setState] = React7.useState("loading");
-    const [message, setMessage] = React7.useState("");
-    const keyRef = React7.useRef("");
-    const aliveRef = React7.useRef(true);
-    const timerRef = React7.useRef(0);
-    const start = React7.useCallback(async () => {
+    const [qr, setQr] = React9.useState(null);
+    const [state, setState] = React9.useState("loading");
+    const [message, setMessage] = React9.useState("");
+    const keyRef = React9.useRef("");
+    const aliveRef = React9.useRef(true);
+    const timerRef = React9.useRef(0);
+    const start = React9.useCallback(async () => {
       clearTimeout(timerRef.current);
       setState("loading");
       setMessage("");
@@ -1791,7 +2719,7 @@ var __dshDreamCatcherClient = (() => {
         setMessage(errText(e));
       }
     }, []);
-    React7.useEffect(() => {
+    React9.useEffect(() => {
       aliveRef.current = true;
       start();
       return () => {
@@ -1799,7 +2727,7 @@ var __dshDreamCatcherClient = (() => {
         clearTimeout(timerRef.current);
       };
     }, [start]);
-    React7.useEffect(() => {
+    React9.useEffect(() => {
       if (state !== "waiting" && state !== "scanned") return void 0;
       let stopped = false;
       const tick = async () => {
@@ -1841,29 +2769,29 @@ var __dshDreamCatcherClient = (() => {
       };
     }, [state, notify, onLoggedIn]);
     const stateText = state === "loading" ? "正在获取二维码…" : state === "waiting" ? "请使用哔哩哔哩 App 扫描二维码登录" : state === "scanned" ? "已扫码，请在手机上确认登录" : state === "expired" ? "二维码已过期" : state === "success" ? "登录成功" : "获取二维码失败";
-    return h7(
+    return h9(
       Modal,
-      { title: "哔哩哔哩扫码登录", onClose, width: 420, footer: h7(React7.Fragment, null, h7(Btn, { onClick: onClose }, "关闭")) },
-      h7(
+      { title: "哔哩哔哩扫码登录", onClose, width: 420, footer: h9(React9.Fragment, null, h9(Btn, { onClick: onClose }, "关闭")) },
+      h9(
         "div",
         { className: "dc-col", style: { alignItems: "center", gap: 10 } },
-        state === "loading" ? h7("div", { className: "dc-empty" }, h7(Spinner, { label: "正在获取登录二维码…" })) : qr && qr.image ? h7(
+        state === "loading" ? h9("div", { className: "dc-empty" }, h9(Spinner, { label: "正在获取登录二维码…" })) : qr && qr.image ? h9(
           "div",
           { style: { background: "#fff", padding: 10, borderRadius: 10, width: 210, height: 210, display: "flex", alignItems: "center", justifyContent: "center" } },
-          h7("img", { src: qr.image, alt: "哔哩哔哩登录二维码", style: { width: 190, height: 190, display: qr.image.startsWith("data:") ? "block" : "none" } }),
-          !qr.image.startsWith("data:") ? h7("a", { href: qr.image, target: "_blank", rel: "noreferrer" }, "打开二维码图片") : null
-        ) : h7("div", { className: "dc-empty" }, "未能获取二维码图片"),
-        h7("div", { style: { fontWeight: 500 } }, stateText),
-        message ? h7("div", { className: "dc-hint", style: { textAlign: "center" } }, message) : null,
-        state === "expired" || state === "error" ? h7(Btn, { variant: "primary", size: "sm", onClick: start }, "重新获取二维码") : null,
-        state === "waiting" || state === "scanned" ? h7(Btn, { size: "sm", variant: "ghost", onClick: start }, "换一张二维码") : null,
-        h7("div", { className: "dc-hint", style: { textAlign: "center" } }, "登录态会保存在本机数据目录，退出 DSH 后仍可复用；如登录失效，重新扫码即可。")
+          h9("img", { src: qr.image, alt: "哔哩哔哩登录二维码", style: { width: 190, height: 190, display: qr.image.startsWith("data:") ? "block" : "none" } }),
+          !qr.image.startsWith("data:") ? h9("a", { href: qr.image, target: "_blank", rel: "noreferrer" }, "打开二维码图片") : null
+        ) : h9("div", { className: "dc-empty" }, "未能获取二维码图片"),
+        h9("div", { style: { fontWeight: 500 } }, stateText),
+        message ? h9("div", { className: "dc-hint", style: { textAlign: "center" } }, message) : null,
+        state === "expired" || state === "error" ? h9(Btn, { variant: "primary", size: "sm", onClick: start }, "重新获取二维码") : null,
+        state === "waiting" || state === "scanned" ? h9(Btn, { size: "sm", variant: "ghost", onClick: start }, "换一张二维码") : null,
+        h9("div", { className: "dc-hint", style: { textAlign: "center" } }, "登录态会保存在本机数据目录，退出 DSH 后仍可复用；如登录失效，重新扫码即可。")
       )
     );
   }
   function CookieDialog({ notify, onClose, onLoggedIn }) {
-    const [text, setText] = React7.useState("");
-    const [busy, setBusy] = React7.useState(false);
+    const [text, setText] = React9.useState("");
+    const [busy, setBusy] = React9.useState(false);
     const submit = async () => {
       if (!text.trim()) {
         notify("请先粘贴 Cookie 内容", "error");
@@ -1883,28 +2811,28 @@ var __dshDreamCatcherClient = (() => {
         setBusy(false);
       }
     };
-    return h7(
+    return h9(
       Modal,
       {
         title: "导入浏览器 Cookie",
         onClose,
         width: 560,
-        footer: h7(
-          React7.Fragment,
+        footer: h9(
+          React9.Fragment,
           null,
-          h7(Btn, { onClick: onClose, disabled: busy }, "取消"),
-          h7(Btn, { variant: "primary", onClick: submit, disabled: busy }, busy ? h7(Spinner, { label: "导入中" }) : "导入")
+          h9(Btn, { onClick: onClose, disabled: busy }, "取消"),
+          h9(Btn, { variant: "primary", onClick: submit, disabled: busy }, busy ? h9(Spinner, { label: "导入中" }) : "导入")
         )
       },
-      h7(
+      h9(
         "div",
         { className: "dc-col", style: { gap: 8 } },
-        h7(
+        h9(
           "div",
           { className: "dc-hint" },
           "在已登录哔哩哔哩的浏览器中打开 bilibili.com，从开发者工具 Network 面板复制任意请求的 Cookie 请求头，或粘贴 Netscape 格式的 Cookie 文本。Cookie 仅保存在本机数据目录，用于获取登录后才能访问的视频信息。"
         ),
-        h7("textarea", {
+        h9("textarea", {
           className: "dc-input dc-textarea",
           rows: 7,
           value: text,
@@ -1918,17 +2846,17 @@ var __dshDreamCatcherClient = (() => {
     );
   }
   function UgAccountCard({ notify, onChanged }) {
-    const [loaded, setLoaded] = React7.useState(false);
-    const [config, setConfig] = React7.useState(null);
-    const [status, setStatus] = React7.useState(null);
-    const [username, setUsername] = React7.useState("");
-    const [password, setPassword] = React7.useState("");
-    const [local, setLocal] = React7.useState("");
-    const [remote, setRemote] = React7.useState("");
-    const [endpoint, setEndpoint] = React7.useState("local");
-    const [busy, setBusy] = React7.useState("");
-    const [err, setErr] = React7.useState("");
-    const load = React7.useCallback(async () => {
+    const [loaded, setLoaded] = React9.useState(false);
+    const [config, setConfig] = React9.useState(null);
+    const [status, setStatus] = React9.useState(null);
+    const [username, setUsername] = React9.useState("");
+    const [password, setPassword] = React9.useState("");
+    const [local, setLocal] = React9.useState("");
+    const [remote, setRemote] = React9.useState("");
+    const [endpoint, setEndpoint] = React9.useState("local");
+    const [busy, setBusy] = React9.useState("");
+    const [err, setErr] = React9.useState("");
+    const load = React9.useCallback(async () => {
       try {
         const res = await rpc("ugreen:config");
         const cfg = res && res.config || {};
@@ -1944,7 +2872,7 @@ var __dshDreamCatcherClient = (() => {
         setLoaded(true);
       }
     }, []);
-    React7.useEffect(() => {
+    React9.useEffect(() => {
       load();
     }, [load]);
     const doSave = async () => {
@@ -2008,93 +2936,93 @@ var __dshDreamCatcherClient = (() => {
       }
     };
     if (!loaded) {
-      return h7(
+      return h9(
         "div",
         { className: "dc-card dc-col", style: { gap: 8 } },
-        h7("div", { className: "dc-h3" }, "绿联云（UGREEN）"),
-        h7(Spinner, { label: "正在读取绿联云账号…" })
+        h9("div", { className: "dc-h3" }, "绿联云（UGREEN）"),
+        h9(Spinner, { label: "正在读取绿联云账号…" })
       );
     }
     const hasPassword = !!(config && config.hasPassword);
     const connected = !!(status && status.ok);
-    return h7(
+    return h9(
       "div",
       { className: "dc-card dc-col", style: { gap: 10 } },
-      h7(
+      h9(
         "div",
         { className: "dc-row", style: { gap: 8, flexWrap: "wrap" } },
-        h7("div", { className: "dc-h3" }, "绿联云（UGREEN）"),
-        h7(Tag, { tone: connected ? "ok" : null }, connected ? "已连接" : "未连接"),
-        connected ? h7("span", { className: "dc-hint" }, `账号 ${status.username || username} · ${status.endpoint === "remote" ? "远程访问" : "局域网访问"}`) : null
+        h9("div", { className: "dc-h3" }, "绿联云（UGREEN）"),
+        h9(Tag, { tone: connected ? "ok" : null }, connected ? "已连接" : "未连接"),
+        connected ? h9("span", { className: "dc-hint" }, `账号 ${status.username || username} · ${status.endpoint === "remote" ? "远程访问" : "局域网访问"}`) : null
       ),
-      h7("div", { className: "dc-hint" }, "绿联云账号用于订阅自动同步、手动同步以及上传媒体文件到 NAS。密码仅保存在本机数据目录（尽量加密存储），不会回显。"),
-      h7(
+      h9("div", { className: "dc-hint" }, "绿联云账号用于订阅自动同步、手动同步以及上传媒体文件到 NAS。密码仅保存在本机数据目录（尽量加密存储），不会回显。"),
+      h9(
         Field,
         { label: "账号" },
-        h7("input", { className: "dc-input", value: username, onChange: (e) => setUsername(e.target.value), placeholder: "绿联云注册账号（手机号 / 邮箱）", spellCheck: false })
+        h9("input", { className: "dc-input", value: username, onChange: (e) => setUsername(e.target.value), placeholder: "绿联云注册账号（手机号 / 邮箱）", spellCheck: false })
       ),
-      h7(
+      h9(
         Field,
         { label: "密码", hint: hasPassword ? "已保存密码；留空保持不变，填写则更新。" : "账号对应的登录密码。" },
-        h7("input", { className: "dc-input", type: "password", value: password, onChange: (e) => setPassword(e.target.value), placeholder: hasPassword ? "••••••••（已保存，留空不改）" : "请输入密码", autoComplete: "off", spellCheck: false })
+        h9("input", { className: "dc-input", type: "password", value: password, onChange: (e) => setPassword(e.target.value), placeholder: hasPassword ? "••••••••（已保存，留空不改）" : "请输入密码", autoComplete: "off", spellCheck: false })
       ),
-      h7(
+      h9(
         "div",
         { className: "dc-row", style: { gap: 10, flexWrap: "wrap", alignItems: "flex-start" } },
-        h7("div", { className: "dc-grow", style: { minWidth: 220 } }, h7(
+        h9("div", { className: "dc-grow", style: { minWidth: 220 } }, h9(
           Field,
           { label: "局域网地址", hint: "例如 http://192.168.1.10:5000" },
-          h7("input", { className: "dc-input", value: local, onChange: (e) => setLocal(e.target.value), placeholder: "http://192.168.1.10:5000", spellCheck: false })
+          h9("input", { className: "dc-input", value: local, onChange: (e) => setLocal(e.target.value), placeholder: "http://192.168.1.10:5000", spellCheck: false })
         )),
-        h7("div", { className: "dc-grow", style: { minWidth: 220 } }, h7(
+        h9("div", { className: "dc-grow", style: { minWidth: 220 } }, h9(
           Field,
           { label: "远程地址", hint: "外网访问时使用，例如 https://xxx.ugdocker.com" },
-          h7("input", { className: "dc-input", value: remote, onChange: (e) => setRemote(e.target.value), placeholder: "https://xxx.ugdocker.com", spellCheck: false })
+          h9("input", { className: "dc-input", value: remote, onChange: (e) => setRemote(e.target.value), placeholder: "https://xxx.ugdocker.com", spellCheck: false })
         ))
       ),
-      h7(
+      h9(
         Field,
         { label: "连接线路", hint: "局域网与远程地址至少填写一个；按下方选择的线路连接 NAS。" },
-        h7(
+        h9(
           "select",
           { className: "dc-input dc-select", value: endpoint, onChange: (e) => setEndpoint(e.target.value) },
-          h7("option", { value: "local" }, "局域网"),
-          h7("option", { value: "remote" }, "远程")
+          h9("option", { value: "local" }, "局域网"),
+          h9("option", { value: "remote" }, "远程")
         )
       ),
-      h7(
+      h9(
         "div",
         { className: "dc-row", style: { gap: 8, flexWrap: "wrap" } },
-        h7(Btn, { variant: "primary", onClick: doSave, disabled: !!busy }, busy === "save" ? h7(Spinner, { label: "保存中" }) : "保存并登录"),
-        h7(Btn, { onClick: doTest, disabled: !!busy }, busy === "test" ? h7(Spinner, { label: "测试中" }) : "测试连接"),
-        h7(Btn, { variant: "danger", onClick: doLogout, disabled: !!busy }, busy === "logout" ? h7(Spinner, { label: "退出中" }) : "退出登录")
+        h9(Btn, { variant: "primary", onClick: doSave, disabled: !!busy }, busy === "save" ? h9(Spinner, { label: "保存中" }) : "保存并登录"),
+        h9(Btn, { onClick: doTest, disabled: !!busy }, busy === "test" ? h9(Spinner, { label: "测试中" }) : "测试连接"),
+        h9(Btn, { variant: "danger", onClick: doLogout, disabled: !!busy }, busy === "logout" ? h9(Spinner, { label: "退出中" }) : "退出登录")
       ),
-      err ? h7(Notice, { tone: "error" }, err) : null,
-      status && !status.ok && status.error ? h7(Notice, { tone: "warn" }, status.error) : null
+      err ? h9(Notice, { tone: "error" }, err) : null,
+      status && !status.ok && status.error ? h9(Notice, { tone: "warn" }, status.error) : null
     );
   }
   function SettingsPage({ settings, version, auth, notify, onSettingsChanged, onRefreshAuth, onRefreshSubs, tab: tabProp, onTabChange, engineProg, autoUpdateKey, onRefreshVersion, onAutoConsumed }) {
-    const [localTab, setLocalTab] = React7.useState("sub");
+    const [localTab, setLocalTab] = React9.useState("sub");
     const tab = tabProp || localTab;
     const setTab = (t) => {
       setLocalTab(t);
       if (onTabChange) onTabChange(t);
     };
-    const [draft, setDraft] = React7.useState(null);
-    const [saving, setSaving] = React7.useState(false);
-    const [testing, setTesting] = React7.useState(false);
-    const [testRes, setTestRes] = React7.useState(null);
-    const [checking, setChecking] = React7.useState(false);
-    const [updRes, setUpdRes] = React7.useState(null);
-    const [updErr, setUpdErr] = React7.useState("");
-    const [engineBusy, setEngineBusy] = React7.useState(false);
-    const [engineRes, setEngineRes] = React7.useState(null);
-    const engineBusyRef = React7.useRef(false);
-    const lastAutoRef = React7.useRef(0);
-    const [qrOpen, setQrOpen] = React7.useState(false);
-    const [cookieOpen, setCookieOpen] = React7.useState(false);
-    const [loggingOut, setLoggingOut] = React7.useState(false);
-    React7.useEffect(() => {
+    const [draft, setDraft] = React9.useState(null);
+    const [saving, setSaving] = React9.useState(false);
+    const [testing, setTesting] = React9.useState(false);
+    const [testRes, setTestRes] = React9.useState(null);
+    const [checking, setChecking] = React9.useState(false);
+    const [updRes, setUpdRes] = React9.useState(null);
+    const [updErr, setUpdErr] = React9.useState("");
+    const [engineBusy, setEngineBusy] = React9.useState(false);
+    const [engineRes, setEngineRes] = React9.useState(null);
+    const engineBusyRef = React9.useRef(false);
+    const lastAutoRef = React9.useRef(0);
+    const [qrOpen, setQrOpen] = React9.useState(false);
+    const [cookieOpen, setCookieOpen] = React9.useState(false);
+    const [loggingOut, setLoggingOut] = React9.useState(false);
+    React9.useEffect(() => {
       if (settings) setDraft({ ...settings });
     }, [settings]);
     const put = (patch) => setDraft((d) => ({ ...d || {}, ...patch }));
@@ -2193,7 +3121,7 @@ var __dshDreamCatcherClient = (() => {
         onRefreshVersion && onRefreshVersion();
       }
     };
-    React7.useEffect(() => {
+    React9.useEffect(() => {
       const key = Number(autoUpdateKey) || 0;
       if (key > lastAutoRef.current) {
         lastAutoRef.current = key;
@@ -2215,7 +3143,7 @@ var __dshDreamCatcherClient = (() => {
       }
     };
     if (!draft) {
-      return h7("div", { className: "dc-page" }, h7("div", { className: "dc-empty" }, h7(Spinner, { label: "正在加载设置…" })));
+      return h9("div", { className: "dc-page" }, h9("div", { className: "dc-empty" }, h9(Spinner, { label: "正在加载设置…" })));
     }
     const loggedIn = !!(auth && auth.loggedIn);
     const proxyMode = draft.proxyMode || "system";
@@ -2227,11 +3155,11 @@ var __dshDreamCatcherClient = (() => {
       if (typeof updRes.notes === "object") return updRes.notes.zh || updRes.notes.body || updRes.notes.en || "";
       return String(updRes.notes);
     })();
-    return h7(
+    return h9(
       "div",
       { className: "dc-col", style: { gap: 12 } },
-      h7("div", { className: "dc-h2" }, "设置"),
-      h7(SegTabs, {
+      h9("div", { className: "dc-h2" }, "设置"),
+      h9(SegTabs, {
         value: tab,
         onChange: setTab,
         options: [
@@ -2241,684 +3169,220 @@ var __dshDreamCatcherClient = (() => {
           { value: "about", label: "更新" }
         ]
       }),
-      tab === "sub" && h7(
+      tab === "sub" && h9(
         "div",
         { className: "dc-card dc-col", style: { gap: 10 } },
-        h7("div", { className: "dc-h3" }, "订阅下载"),
-        h7(
+        h9("div", { className: "dc-h3" }, "订阅下载"),
+        h9(
           Field,
           { label: "下载目录", hint: "留空使用默认目录（插件数据目录下的 downloads）。填写绝对路径即可自定义；目录必须可写，否则宿主会报错提示。" },
-          h7("input", { className: "dc-input", value: draft.downloadDir || "", placeholder: "例如 D:\\Downloads\\捕梦网", onChange: (e) => put({ downloadDir: e.target.value }), spellCheck: false })
+          h9("input", { className: "dc-input", value: draft.downloadDir || "", placeholder: "例如 D:\\Downloads\\捕梦网", onChange: (e) => put({ downloadDir: e.target.value }), spellCheck: false })
         ),
-        h7(
+        h9(
           "div",
           { className: "dc-col", style: { gap: 4 } },
-          h7(
+          h9(
             "label",
             { className: "dc-check" },
-            h7("input", { type: "checkbox", checked: !!draft.subAutoCheck, onChange: (e) => put({ subAutoCheck: e.target.checked }) }),
-            h7("span", null, "开启后台自动检测订阅更新")
+            h9("input", { type: "checkbox", checked: !!draft.subAutoCheck, onChange: (e) => put({ subAutoCheck: e.target.checked }) }),
+            h9("span", null, "开启后台自动检测订阅更新")
           ),
-          h7("span", { className: "dc-hint" }, "默认关闭。开启后会在启动后的一个检测间隔后开始逐个订阅串行检测；首次检测只建立基线，不会自动下载也不会提示；之后对新视频自动下载仅对在「订阅设置」中开启了「发现新视频自动下载」的订阅生效。")
+          h9("span", { className: "dc-hint" }, "默认关闭。开启后会在启动后的一个检测间隔后开始逐个订阅串行检测；首次检测只建立基线，不会自动下载也不会提示；之后对新视频自动下载仅对在「订阅设置」中开启了「发现新视频自动下载」的订阅生效。")
         ),
-        h7(
+        h9(
           Field,
           { label: "自动检测间隔（分钟）", hint: "范围 5–1440，默认 60。修改后需保存，后台定时器会立即按新间隔生效。" },
-          h7("input", { className: "dc-input", type: "number", min: 5, max: 1440, step: 1, value: draft.subCheckInterval ?? 60, onChange: (e) => put({ subCheckInterval: e.target.value === "" ? "" : Number(e.target.value) }) })
+          h9("input", { className: "dc-input", type: "number", min: 5, max: 1440, step: 1, value: draft.subCheckInterval ?? 60, onChange: (e) => put({ subCheckInterval: e.target.value === "" ? "" : Number(e.target.value) }) })
         ),
-        h7(
+        h9(
           "div",
           { className: "dc-row" },
-          h7(Btn, { variant: "primary", onClick: saveSub, disabled: saving }, saving ? h7(Spinner, null) : "保存"),
-          h7("span", { className: "dc-hint" }, "保存后立即生效。")
+          h9(Btn, { variant: "primary", onClick: saveSub, disabled: saving }, saving ? h9(Spinner, null) : "保存"),
+          h9("span", { className: "dc-hint" }, "保存后立即生效。")
         )
       ),
-      tab === "account" && h7(
+      tab === "account" && h9(
         "div",
         { className: "dc-col", style: { gap: 12 } },
-        h7(
+        h9(
           "div",
           { className: "dc-card dc-col", style: { gap: 10 } },
-          h7("div", { className: "dc-h3" }, "哔哩哔哩账号"),
-          h7(
+          h9("div", { className: "dc-h3" }, "哔哩哔哩账号"),
+          h9(
             "div",
             { className: "dc-row", style: { gap: 10 } },
-            loggedIn && auth && auth.face ? h7(Thumb, { src: auth.face, w: 56, hgt: 56, radius: 28 }) : null,
-            h7(
+            loggedIn && auth && auth.face ? h9(Thumb, { src: auth.face, w: 56, hgt: 56, radius: 28 }) : null,
+            h9(
               "div",
               { className: "dc-col dc-grow", style: { gap: 3 } },
-              h7(
+              h9(
                 "div",
                 { className: "dc-row", style: { gap: 8 } },
-                h7(Tag, { tone: loggedIn ? "ok" : null }, loggedIn ? "已登录" : "未登录"),
-                loggedIn ? h7("span", { className: "dc-h2" }, auth && (auth.uname || auth.name) || "哔哩哔哩用户") : null,
-                loggedIn && auth && auth.mid ? h7("span", { className: "dc-hint" }, `UID ${auth.mid}`) : null
+                h9(Tag, { tone: loggedIn ? "ok" : null }, loggedIn ? "已登录" : "未登录"),
+                loggedIn ? h9("span", { className: "dc-h2" }, auth && (auth.uname || auth.name) || "哔哩哔哩用户") : null,
+                loggedIn && auth && auth.mid ? h9("span", { className: "dc-hint" }, `UID ${auth.mid}`) : null
               ),
-              h7("div", { className: "dc-hint" }, loggedIn ? "登录态已保存在本机数据目录；可用于获取 B 站订阅、UP 主列表、视频解析与打标。" : "未登录时仍可解析与下载公开视频，但登录后才能获取充电专属视频、订阅列表与个人化信息。")
+              h9("div", { className: "dc-hint" }, loggedIn ? "登录态已保存在本机数据目录；可用于获取 B 站订阅、UP 主列表、视频解析与打标。" : "未登录时仍可解析与下载公开视频，但登录后才能获取充电专属视频、订阅列表与个人化信息。")
             )
           ),
-          loggedIn ? h7(
+          loggedIn ? h9(
             "div",
             { className: "dc-row" },
-            h7(Btn, { onClick: () => setQrOpen(true) }, "重新扫码登录"),
-            h7(Btn, { variant: "danger", onClick: logout, disabled: loggingOut }, loggingOut ? h7(Spinner, null) : "退出登录")
-          ) : h7(
+            h9(Btn, { onClick: () => setQrOpen(true) }, "重新扫码登录"),
+            h9(Btn, { variant: "danger", onClick: logout, disabled: loggingOut }, loggingOut ? h9(Spinner, null) : "退出登录")
+          ) : h9(
             "div",
             { className: "dc-row" },
-            h7(Btn, { variant: "primary", onClick: () => setQrOpen(true) }, "扫码登录"),
-            h7(Btn, { onClick: () => setCookieOpen(true) }, "导入浏览器 Cookie")
+            h9(Btn, { variant: "primary", onClick: () => setQrOpen(true) }, "扫码登录"),
+            h9(Btn, { onClick: () => setCookieOpen(true) }, "导入浏览器 Cookie")
           ),
-          h7("div", { className: "dc-hint" }, "浏览器 Cookie 导入适合无法扫码时使用；Cookie 只保存在本机，不会上传或同步。")
+          h9("div", { className: "dc-hint" }, "浏览器 Cookie 导入适合无法扫码时使用；Cookie 只保存在本机，不会上传或同步。")
         ),
-        h7(UgAccountCard, { notify, onChanged: () => {
+        h9(UgAccountCard, { notify, onChanged: () => {
           onRefreshSubs && onRefreshSubs();
         } })
       ),
-      tab === "net" && h7(
+      tab === "net" && h9(
         "div",
         { className: "dc-card dc-col", style: { gap: 10 } },
-        h7("div", { className: "dc-h3" }, "网络"),
-        h7(
+        h9("div", { className: "dc-h3" }, "网络"),
+        h9(
           Field,
           { label: "代理模式", hint: "B 站相关请求固定直连，不受此代理设置影响；其他站点（YouTube / Hanime 等）按此设置走代理。" },
-          h7(
+          h9(
             "select",
             { className: "dc-input dc-select", value: proxyMode, onChange: (e) => put({ proxyMode: e.target.value }) },
-            h7("option", { value: "system" }, "跟随系统代理"),
-            h7("option", { value: "direct" }, "直连（不使用代理）"),
-            h7("option", { value: "custom" }, "自定义代理")
+            h9("option", { value: "system" }, "跟随系统代理"),
+            h9("option", { value: "direct" }, "直连（不使用代理）"),
+            h9("option", { value: "custom" }, "自定义代理")
           )
         ),
-        proxyMode === "custom" ? h7(
+        proxyMode === "custom" ? h9(
           Field,
           { label: "代理地址", hint: "例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080" },
-          h7("input", { className: "dc-input", value: draft.proxyUrl || "", placeholder: "http://127.0.0.1:7890", onChange: (e) => put({ proxyUrl: e.target.value }), spellCheck: false })
+          h9("input", { className: "dc-input", value: draft.proxyUrl || "", placeholder: "http://127.0.0.1:7890", onChange: (e) => put({ proxyUrl: e.target.value }), spellCheck: false })
         ) : null,
-        h7(
+        h9(
           Field,
           { label: "最大并行下载数", hint: "范围 1–10，默认 2。超过并行数的下载任务会排队等待。" },
-          h7("input", { className: "dc-input", type: "number", min: 1, max: 10, step: 1, value: draft.concurrency ?? 2, onChange: (e) => put({ concurrency: e.target.value === "" ? "" : Number(e.target.value) }) })
+          h9("input", { className: "dc-input", type: "number", min: 1, max: 10, step: 1, value: draft.concurrency ?? 2, onChange: (e) => put({ concurrency: e.target.value === "" ? "" : Number(e.target.value) }) })
         ),
-        h7(
+        h9(
           Field,
           { label: "限速（KB/s）", hint: "0 或留空表示不限速；填写正数表示每个下载任务的最大速度。" },
-          h7("input", { className: "dc-input", type: "number", min: 0, step: 1, value: draft.maxSpeed ?? 0, onChange: (e) => put({ maxSpeed: e.target.value === "" ? 0 : Number(e.target.value) }) })
+          h9("input", { className: "dc-input", type: "number", min: 0, step: 1, value: draft.maxSpeed ?? 0, onChange: (e) => put({ maxSpeed: e.target.value === "" ? 0 : Number(e.target.value) }) })
         ),
-        h7(
+        h9(
           "div",
           { className: "dc-row" },
-          h7(Btn, { variant: "primary", onClick: saveNet, disabled: saving }, saving ? h7(Spinner, null) : "保存"),
-          h7(Btn, { onClick: testProxy, disabled: testing }, testing ? h7(Spinner, { label: "测试中" }) : "测试连接"),
-          h7("span", { className: "dc-hint" }, "测试会分别请求 B 站与 YouTube，并显示实际使用的代理。")
+          h9(Btn, { variant: "primary", onClick: saveNet, disabled: saving }, saving ? h9(Spinner, null) : "保存"),
+          h9(Btn, { onClick: testProxy, disabled: testing }, testing ? h9(Spinner, { label: "测试中" }) : "测试连接"),
+          h9("span", { className: "dc-hint" }, "测试会分别请求 B 站与 YouTube，并显示实际使用的代理。")
         ),
-        testRes ? h7(
+        testRes ? h9(
           "div",
           { className: "dc-card dc-col", style: { gap: 6, background: "var(--dc-fill)" } },
-          testRes.error ? h7(Notice, { tone: "error" }, testRes.error) : null,
-          testRes.proxy != null ? h7("div", { className: "dc-hint" }, `实际代理：${testRes.proxy || "（无，直连）"}`) : null,
-          testRes.bilibili ? h7(
+          testRes.error ? h9(Notice, { tone: "error" }, testRes.error) : null,
+          testRes.proxy != null ? h9("div", { className: "dc-hint" }, `实际代理：${testRes.proxy || "（无，直连）"}`) : null,
+          testRes.bilibili ? h9(
             "div",
             { className: "dc-row", style: { gap: 8 } },
-            h7(Tag, { tone: testRes.bilibili.ok ? "ok" : "danger" }, "哔哩哔哩"),
-            h7("span", { className: "dc-hint" }, testRes.bilibili.ok ? `连通 · ${testRes.bilibili.ms != null ? `${testRes.bilibili.ms} ms` : "耗时未知"}` : `不可达 · ${testRes.bilibili.error || "请求失败"}`)
+            h9(Tag, { tone: testRes.bilibili.ok ? "ok" : "danger" }, "哔哩哔哩"),
+            h9("span", { className: "dc-hint" }, testRes.bilibili.ok ? `连通 · ${testRes.bilibili.ms != null ? `${testRes.bilibili.ms} ms` : "耗时未知"}` : `不可达 · ${testRes.bilibili.error || "请求失败"}`)
           ) : null,
-          testRes.youtube ? h7(
+          testRes.youtube ? h9(
             "div",
             { className: "dc-row", style: { gap: 8 } },
-            h7(Tag, { tone: testRes.youtube.ok ? "ok" : "danger" }, "YouTube"),
-            h7("span", { className: "dc-hint" }, testRes.youtube.ok ? `连通 · ${testRes.youtube.ms != null ? `${testRes.youtube.ms} ms` : "耗时未知"}` : `不可达 · ${testRes.youtube.error || "请求失败"}`)
+            h9(Tag, { tone: testRes.youtube.ok ? "ok" : "danger" }, "YouTube"),
+            h9("span", { className: "dc-hint" }, testRes.youtube.ok ? `连通 · ${testRes.youtube.ms != null ? `${testRes.youtube.ms} ms` : "耗时未知"}` : `不可达 · ${testRes.youtube.error || "请求失败"}`)
           ) : null,
-          !testRes.bilibili && !testRes.youtube && !testRes.error ? h7("div", { className: "dc-hint" }, "测试已完成。") : null
+          !testRes.bilibili && !testRes.youtube && !testRes.error ? h9("div", { className: "dc-hint" }, "测试已完成。") : null
         ) : null
       ),
-      tab === "about" && h7(
+      tab === "about" && h9(
         "div",
         { className: "dc-col", style: { gap: 12 } },
-        h7(
+        h9(
           "div",
           { className: "dc-card dc-col", style: { gap: 8 } },
-          h7("div", { className: "dc-h3" }, "更新"),
-          h7(
+          h9("div", { className: "dc-h3" }, "更新"),
+          h9(
             "div",
             { className: "dc-row", style: { gap: 8 } },
-            h7("span", { className: "dc-hint" }, "当前插件版本"),
-            h7("span", { style: { fontWeight: 600 } }, `v${curVer || "—"}`),
-            h7("span", { className: "dc-grow" }),
-            h7(Btn, { size: "sm", onClick: checkUpdate, disabled: checking }, checking ? h7(Spinner, { label: "检查中" }) : "检查更新")
+            h9("span", { className: "dc-hint" }, "当前插件版本"),
+            h9("span", { style: { fontWeight: 600 } }, `v${curVer || "—"}`),
+            h9("span", { className: "dc-grow" }),
+            h9(Btn, { size: "sm", onClick: checkUpdate, disabled: checking }, checking ? h9(Spinner, { label: "检查中" }) : "检查更新")
           ),
-          h7("div", { className: "dc-hint" }, "插件本身通过 DSH 插件管理器 / 安装源升级（GitHub 仓库：charlotte-lxy/dsh-dreamcatcher）。这里的「检查更新」查询最新发布版本；下载、流媒体解析依赖插件自带的下载引擎，可在下方单独更新。"),
-          updErr ? h7(Notice, { tone: "error" }, updErr) : null,
-          updRes ? updRes.error ? h7(Notice, { tone: "error" }, updRes.error) : updRes.hasUpdate || updRes.latest && curVer && updRes.latest !== curVer && updRes.latest !== `v${curVer}` ? h7(
+          h9("div", { className: "dc-hint" }, "插件本身通过 DSH 插件管理器 / 安装源升级（GitHub 仓库：charlotte-lxy/dsh-dreamcatcher）。这里的「检查更新」查询最新发布版本；下载、流媒体解析依赖插件自带的下载引擎，可在下方单独更新。"),
+          updErr ? h9(Notice, { tone: "error" }, updErr) : null,
+          updRes ? updRes.error ? h9(Notice, { tone: "error" }, updRes.error) : updRes.hasUpdate || updRes.latest && curVer && updRes.latest !== curVer && updRes.latest !== `v${curVer}` ? h9(
             "div",
             { className: "dc-col", style: { gap: 6 } },
-            h7(Notice, { tone: "warn" }, `发现新版本：v${String(updRes.latest || "").replace(/^v/, "")}（当前 v${updRes.current || curVer}）。请通过 DSH 插件管理器更新插件，或从 GitHub Releases 重新安装。`),
-            updText ? h7("div", { className: "dc-hint", style: { whiteSpace: "pre-wrap", maxHeight: 160, overflow: "auto" } }, updText) : null,
-            updRes.url ? h7("a", { href: updRes.url, target: "_blank", rel: "noreferrer", style: { color: "var(--dc-brand)", fontSize: 12.5 } }, "打开发布页面") : null
-          ) : h7("div", { className: "dc-hint" }, `已是最新版本（v${updRes.current || curVer || "—"}）${updRes.latest ? `，最新发布 v${String(updRes.latest).replace(/^v/, "")}` : ""}。`) : null
+            h9(Notice, { tone: "warn" }, `发现新版本：v${String(updRes.latest || "").replace(/^v/, "")}（当前 v${updRes.current || curVer}）。请通过 DSH 插件管理器更新插件，或从 GitHub Releases 重新安装。`),
+            updText ? h9("div", { className: "dc-hint", style: { whiteSpace: "pre-wrap", maxHeight: 160, overflow: "auto" } }, updText) : null,
+            updRes.url ? h9("a", { href: updRes.url, target: "_blank", rel: "noreferrer", style: { color: "var(--dc-brand)", fontSize: 12.5 } }, "打开发布页面") : null
+          ) : h9("div", { className: "dc-hint" }, `已是最新版本（v${updRes.current || curVer || "—"}）${updRes.latest ? `，最新发布 v${String(updRes.latest).replace(/^v/, "")}` : ""}。`) : null
         ),
-        h7(
+        h9(
           "div",
           { className: "dc-card dc-col", style: { gap: 8 } },
-          h7("div", { className: "dc-h3" }, "下载引擎（yt-dlp / ffmpeg）"),
-          h7("div", { className: "dc-hint" }, "流媒体解析与下载依赖插件数据目录下的 yt-dlp 与 ffmpeg。点击「更新下载引擎」会从 GitHub 检查并更新 yt-dlp（以及替换缺失的 ffmpeg）；首次使用若引擎不存在也会自动补齐，需联网下载。"),
-          h7(
+          h9("div", { className: "dc-h3" }, "下载引擎（yt-dlp / ffmpeg）"),
+          h9("div", { className: "dc-hint" }, "流媒体解析与下载依赖插件数据目录下的 yt-dlp 与 ffmpeg。点击「更新下载引擎」会从 GitHub 检查并更新 yt-dlp（以及替换缺失的 ffmpeg）；首次使用若引擎不存在也会自动补齐，需联网下载。"),
+          h9(
             "div",
             { className: "dc-row" },
-            h7(Btn, { onClick: updateEngine, disabled: engineBusy }, engineBusy ? h7(Spinner, { label: "更新中，可能需要几分钟" }) : "更新下载引擎")
+            h9(Btn, { onClick: updateEngine, disabled: engineBusy }, engineBusy ? h9(Spinner, { label: "更新中，可能需要几分钟" }) : "更新下载引擎")
           ),
           engineBusy && engineProg ? engineProgressView(engineProg) : null,
-          engineRes ? engineRes.ok === false ? h7(Notice, { tone: "error" }, `下载引擎更新失败：${engineRes.error || engineRes.message || "未知错误"}`) : h7(Notice, { tone: "ok" }, `${engineRes.message || "下载引擎已是最新或更新完成"}${engineRes.version ? `（yt-dlp ${engineRes.version}）` : ""}${engineRes.ffmpeg === false ? "；ffmpeg 不可用" : ""}`) : null
+          engineRes ? engineRes.ok === false ? h9(Notice, { tone: "error" }, `下载引擎更新失败：${engineRes.error || engineRes.message || "未知错误"}`) : h9(Notice, { tone: "ok" }, `${engineRes.message || "下载引擎已是最新或更新完成"}${engineRes.version ? `（yt-dlp ${engineRes.version}）` : ""}${engineRes.ffmpeg === false ? "；ffmpeg 不可用" : ""}`) : null
         )
       ),
-      qrOpen ? h7(QRDialog, { notify, onClose: () => setQrOpen(false), onLoggedIn: () => {
+      qrOpen ? h9(QRDialog, { notify, onClose: () => setQrOpen(false), onLoggedIn: () => {
         onRefreshAuth && onRefreshAuth();
       } }) : null,
-      cookieOpen ? h7(CookieDialog, { notify, onClose: () => setCookieOpen(false), onLoggedIn: () => {
+      cookieOpen ? h9(CookieDialog, { notify, onClose: () => setCookieOpen(false), onLoggedIn: () => {
         onRefreshAuth && onRefreshAuth();
       } }) : null
     );
   }
 
-  // src/client/pages/Dialogs.jsx
-  var React8 = __toESM(__require("react"), 1);
-  var h8 = React8.createElement;
-  function TaskRow({ t, onCancel, onRemove }) {
-    const active = t.status === "downloading" || t.status === "queued";
-    const tone = t.status === "done" ? "ok" : t.status === "failed" ? "danger" : t.status === "downloading" ? "brand" : "";
-    return h8(
-      "div",
-      { className: "dc-item", style: { flexWrap: "nowrap", alignItems: "flex-start" } },
-      h8(
-        "div",
-        { className: "dc-grow" },
-        h8(
-          "div",
-          { className: "dc-row", style: { gap: 6 } },
-          h8(Tag, { tone }, STATUS_TEXT[t.status] || t.status),
-          h8("span", { className: "dc-item-title", style: { display: "inline" } }, t.title || t.url || "（无标题）")
-        ),
-        active ? h8("div", { style: { margin: "6px 0 2px" } }, h8(Progress, { percent: t.percent })) : null,
-        active ? h8(
-          "div",
-          { className: "dc-item-sub" },
-          h8("span", null, fmtPercent(t.percent)),
-          t.total ? h8("span", null, `${fmtSize(t.bytes || 0)} / ${fmtSize(t.total)}`) : t.bytes ? h8("span", null, fmtSize(t.bytes)) : null,
-          t.speed ? h8("span", null, fmtSpeed(t.speed)) : null,
-          Number(t.eta) > 0 ? h8("span", null, `剩余 ${fmtEta(t.eta)}`) : null,
-          t.filename ? h8("span", { title: t.filename }, t.filename) : null
-        ) : h8(
-          "div",
-          { className: "dc-item-sub" },
-          h8("span", null, fmtTime(t.updated || t.created)),
-          t.warning ? h8("span", { style: { color: "#c2710c" } }, `⚠ ${t.warning}`) : null,
-          t.error ? h8("span", { style: { color: "#e5484d" }, title: t.error }, `✕ ${t.error}`) : null
-        )
-      ),
-      active ? h8(Btn, { size: "sm", variant: "danger", onClick: () => onCancel(t.id) }, "取消") : h8(Btn, { size: "sm", variant: "ghost", onClick: () => onRemove(t.id) }, "移除")
-    );
-  }
-  function UploadsPanel({ uploads, uploadProg, notify, onChanged }) {
-    const [busyId, setBusyId] = React8.useState("");
-    const [clearingLocal, setClearingLocal] = React8.useState("");
-    const [clearingAll, setClearingAll] = React8.useState(false);
-    const list = Array.isArray(uploads) ? uploads : [];
-    const prog = uploadProg && typeof uploadProg === "object" && uploadProg.phase ? uploadProg : null;
-    const progPercent = prog && Number(prog.total) > 0 ? Math.max(0, Math.min(100, (Number(prog.done) || 0) / Number(prog.total) * 100)) : 0;
-    const sync = async (t) => {
-      setBusyId(t.id);
-      try {
-        const res = await rpc("subs:sync", { key: t.subKey });
-        notify(res && res.message ? res.message : "云同步完成");
-        onChanged && onChanged();
-      } catch (e) {
-        notify(errText(e), "error");
-      } finally {
-        setBusyId("");
-      }
-    };
-    const clearLocal = async (t) => {
-      setClearingLocal(t.id);
-      try {
-        const res = await rpc("uploads:clearLocal", { id: t.id });
-        if (res && res.error) notify(`删除本地已上传文件：删除 ${res.deleted || 0} 个，保留 ${res.kept || 0} 个，失败 ${res.failed || 0} 个：${res.error}`, "error");
-        else notify(`已删除本地已上传文件 ${res && res.deleted || 0} 个（保留 ${res && res.kept || 0} 个未上传/大小不一致的文件）`);
-        onChanged && onChanged();
-      } catch (e) {
-        notify(errText(e), "error");
-      } finally {
-        setClearingLocal("");
-      }
-    };
-    const clearHistory = async () => {
-      setClearingAll(true);
-      try {
-        await rpc("uploads:clearHistory");
-        notify("已清除上传记录（云端文件与云同步设置保留）");
-        onChanged && onChanged();
-      } catch (e) {
-        notify(errText(e), "error");
-      } finally {
-        setClearingAll(false);
-      }
-    };
-    return h8(
-      React8.Fragment,
-      null,
-      prog ? h8(
-        "div",
-        { className: "dc-card dc-col", style: { gap: 6, marginBottom: 10 } },
-        h8(
-          "div",
-          { className: "dc-row", style: { gap: 6 } },
-          h8(Tag, { tone: prog.phase === "error" ? "danger" : prog.phase === "done" ? "ok" : "brand" }, prog.phase === "error" ? "上传失败" : prog.phase === "done" ? "已上传" : "上传中"),
-          h8("span", { className: "dc-item-title", style: { display: "inline" } }, prog.file || ""),
-          h8("span", { className: "dc-grow" }),
-          h8("span", { className: "dc-hint" }, prog.count ? `${Number(prog.index) || 1} / ${Number(prog.count)}` : "")
-        ),
-        h8(Progress, { percent: progPercent }),
-        h8(
-          "div",
-          { className: "dc-item-sub" },
-          h8("span", null, fmtPercent(progPercent)),
-          h8("span", null, `${fmtSize(prog.done || 0)} / ${fmtSize(prog.total || 0)}`),
-          prog.taskName ? h8("span", null, prog.taskName) : null,
-          prog.dest ? h8("span", { title: prog.dest }, prog.dest) : null,
-          prog.error ? h8("span", { style: { color: "#e5484d" } }, prog.error) : null
-        )
-      ) : null,
-      h8(
-        "div",
-        { className: "dc-row", style: { marginBottom: 8 } },
-        h8("span", { className: "dc-hint" }, "每个订阅的云同步配置显示在下方；可在「订阅设置」中开启或修改。"),
-        h8("span", { className: "dc-grow" }),
-        h8(Btn, { size: "sm", onClick: clearHistory, disabled: clearingAll || !list.some((t) => t.last) }, clearingAll ? h8(Spinner, null) : "清除上传记录")
-      ),
-      list.length ? h8(
-        "div",
-        { className: "dc-col", style: { gap: 8 } },
-        list.map((t) => h8(
-          "div",
-          { key: t.id, className: "dc-card dc-col", style: { gap: 6 } },
-          h8(
-            "div",
-            { className: "dc-row", style: { gap: 6, flexWrap: "wrap" } },
-            h8(Tag, { tone: t.mode === "auto" ? "ok" : "brand" }, t.mode === "auto" ? "自动上传" : "手动同步"),
-            h8("span", { className: "dc-item-title", style: { display: "inline" } }, t.subName || t.subKey),
-            t.deleteLocal ? h8(Tag, null, "上传后删本地") : null,
-            h8("span", { className: "dc-grow" }),
-            h8(Btn, { size: "sm", variant: "primary", disabled: !!busyId, onClick: () => sync(t) }, busyId === t.id ? h8(Spinner, { label: "上传中" }) : "立即同步"),
-            h8(Btn, { size: "sm", disabled: !!clearingLocal, onClick: () => clearLocal(t), title: "只删除云端存在同名同大小的本地文件" }, clearingLocal === t.id ? h8(Spinner, null) : "删除本地已上传文件")
-          ),
-          h8("div", { className: "dc-hint", style: { wordBreak: "break-all" } }, `上传位置：${t.dest}`),
-          t.last ? h8(
-            "div",
-            { className: "dc-item-sub" },
-            h8("span", null, `上次同步 ${fmtTime(t.last.at || t.lastRunAt)}`),
-            h8("span", null, `上传 ${t.last.uploaded || 0} 个 · 跳过 ${t.last.skipped || 0} 个 · 失败 ${t.last.failed || 0} 个`),
-            t.last.bytes ? h8("span", null, fmtSize(t.last.bytes)) : null,
-            t.last.error ? h8("span", { style: { color: "#e5484d" }, title: t.last.error }, t.last.error) : null
-          ) : h8("div", { className: "dc-hint" }, "尚未同步过")
-        ))
-      ) : h8("div", { className: "dc-empty" }, "暂无上传任务。可在「订阅设置」中开启云同步（绿联云）并选择上传位置。")
-    );
-  }
-  function TasksDialog({ tasks, uploads, uploadProg, notify, onClose, onUploadsChanged }) {
-    const [tab, setTab] = React8.useState("download");
-    const [filter, setFilter] = React8.useState("all");
-    const [busy, setBusy] = React8.useState(false);
-    const uploadsList = Array.isArray(uploads) ? uploads : [];
-    const running = tasks.filter((t) => t.status === "downloading" || t.status === "queued");
-    const history = tasks.filter((t) => !(t.status === "downloading" || t.status === "queued"));
-    const shownRunning = filter === "done" ? [] : running;
-    const shownHistory = filter === "downloading" ? [] : history;
-    const cancel = async (id) => {
-      try {
-        await rpc("video:cancel", { id });
-        notify("已请求取消下载");
-      } catch (e) {
-        notify(errText(e), "error");
-      }
-    };
-    const removeTask = async (id) => {
-      try {
-        await rpc("tasks:remove", { id });
-      } catch (e) {
-        notify(errText(e), "error");
-      }
-    };
-    const clearHistory = async () => {
-      setBusy(true);
-      try {
-        await rpc("tasks:clear");
-        notify("已清除历史记录（进行中的任务保留）");
-      } catch (e) {
-        notify(errText(e), "error");
-      } finally {
-        setBusy(false);
-      }
-    };
-    return h8(
-      Modal,
-      {
-        title: "任务列表",
-        onClose,
-        width: 780,
-        footer: h8(Btn, { onClick: onClose }, "关闭")
-      },
-      h8(
-        "div",
-        { className: "dc-row", style: { marginBottom: 10 } },
-        h8(SegTabs, {
-          value: tab,
-          onChange: setTab,
-          options: [{ value: "download", label: "下载", count: tasks.length }, { value: "upload", label: "上传", count: uploadsList.length }]
-        })
-      ),
-      tab === "upload" ? h8(UploadsPanel, { uploads: uploadsList, uploadProg, notify, onChanged: onUploadsChanged }) : h8(
-        React8.Fragment,
-        null,
-        h8(
-          "div",
-          { className: "dc-row", style: { marginBottom: 8 } },
-          h8(SegTabs, {
-            value: filter,
-            onChange: setFilter,
-            size: "sm",
-            options: [{ value: "all", label: "全部" }, { value: "downloading", label: "下载中" }, { value: "done", label: "已结束" }]
-          }),
-          h8("span", { className: "dc-grow" }),
-          h8(Btn, { size: "sm", onClick: clearHistory, disabled: busy || !history.length }, busy ? h8(Spinner, null) : "清除记录")
-        ),
-        shownRunning.length ? h8("div", { className: "dc-col", style: { gap: 0 } }, shownRunning.map((t) => h8(TaskRow, { key: t.id, t, onCancel: cancel, onRemove: removeTask }))) : null,
-        shownHistory.length ? h8("div", { className: "dc-col", style: { gap: 0 } }, shownHistory.slice(0, 200).map((t) => h8(TaskRow, { key: t.id, t, onCancel: cancel, onRemove: removeTask }))) : !shownRunning.length ? h8("div", { className: "dc-empty" }, filter === "all" ? "暂无下载任务" : "没有符合条件的任务") : null,
-        filter === "all" && running.length && !history.length ? h8("div", { className: "dc-hint", style: { marginTop: 6 } }, "历史记录会在任务结束后出现在这里。") : null,
-        history.length > 200 ? h8("div", { className: "dc-hint", style: { marginTop: 6 } }, "仅显示最近 200 条历史任务。") : null
-      )
-    );
-  }
-  function CloudDirPicker({ initialPath, onPick, onClose, notify }) {
-    const [cur, setCur] = React8.useState(initialPath || "/volume1");
-    const [dirs, setDirs] = React8.useState([]);
-    const [files, setFiles] = React8.useState([]);
-    const [loading, setLoading] = React8.useState(false);
-    const [err, setErr] = React8.useState("");
-    const [newName, setNewName] = React8.useState("");
-    const [making, setMaking] = React8.useState(false);
-    const load = React8.useCallback(async (p) => {
-      setLoading(true);
-      setErr("");
-      try {
-        const res = await rpc("ugreen:listDir", { path: p });
-        setCur(res && res.path ? res.path : p);
-        setDirs(res && res.dirs || []);
-        setFiles(res && res.files || []);
-      } catch (e) {
-        setErr(errText(e));
-        setDirs([]);
-        setFiles([]);
-      } finally {
-        setLoading(false);
-      }
-    }, []);
-    React8.useEffect(() => {
-      load(initialPath || "/volume1");
-    }, [initialPath, load]);
-    const join = (base, name) => base === "/" ? "/" + name : `${base}/${name}`;
-    const parentOf = (p) => {
-      const parts = String(p || "").split("/").filter(Boolean);
-      if (parts.length <= 1) return "/volume1";
-      return "/" + parts.slice(0, -1).join("/");
-    };
-    const mkdir = async () => {
-      const nm = String(newName || "").trim();
-      if (!nm) return notify("请输入文件夹名称", "error");
-      if (/[\\/:*?"<>|]/.test(nm)) return notify('文件夹名称不能包含 \\ / : * ? " < > |', "error");
-      if (cur === "/volume1") return notify("不能在共享根目录下新建：请先进入一个共享文件夹", "error");
-      setMaking(true);
-      try {
-        const target = join(cur, nm);
-        await rpc("ugreen:mkdir", { path: target });
-        notify(`已创建文件夹：${nm}`);
-        setNewName("");
-        await load(target);
-      } catch (e) {
-        notify(errText(e), "error");
-      } finally {
-        setMaking(false);
-      }
-    };
-    return h8(
-      Modal,
-      {
-        title: "选择上传位置（绿联云）",
-        onClose,
-        width: 560,
-        footer: h8(
-          React8.Fragment,
-          null,
-          h8(Btn, { onClick: onClose }, "取消"),
-          h8(Btn, { variant: "primary", onClick: () => {
-            onPick(cur);
-            onClose && onClose();
-          }, disabled: loading }, "选择当前目录")
-        )
-      },
-      h8(
-        "div",
-        { className: "dc-col", style: { gap: 10 } },
-        h8(
-          "div",
-          { className: "dc-row", style: { gap: 6 } },
-          h8("span", { className: "dc-hint", style: { flex: "1 1 auto", wordBreak: "break-all", fontWeight: 600 } }, cur),
-          h8(Btn, { size: "sm", onClick: () => load(parentOf(cur)), disabled: loading || cur === "/volume1" }, "上一级")
-        ),
-        h8(
-          "div",
-          { className: "dc-row", style: { gap: 6 } },
-          h8("input", {
-            className: "dc-input",
-            style: { flex: "1 1 auto" },
-            placeholder: "新建文件夹名称",
-            value: newName,
-            maxLength: 80,
-            onChange: (e) => setNewName(e.target.value),
-            onKeyDown: (e) => {
-              if (e.key === "Enter") mkdir();
-            }
-          }),
-          h8(Btn, { size: "sm", onClick: mkdir, disabled: making || loading || cur === "/volume1" }, making ? h8(Spinner, null) : "新建文件夹")
-        ),
-        h8("div", { className: "dc-hint" }, "顶部为个人 / 共享根目录；进入共享文件夹后可新建子文件夹。"),
-        err ? h8(Notice, { tone: "error" }, err) : null,
-        loading ? h8("div", { className: "dc-empty" }, h8(Spinner, { label: "正在读取目录…" })) : dirs.length ? h8(
-          "div",
-          { className: "dc-col", style: { gap: 2, maxHeight: 300, overflow: "auto" } },
-          dirs.map((d) => h8("button", {
-            key: d.path || d.name,
-            type: "button",
-            title: d.path || d.name,
-            style: { textAlign: "left", cursor: "pointer", border: "none", background: "transparent", color: "inherit", padding: "8px 10px", borderRadius: 6, fontSize: 13 },
-            onClick: () => load(d.path || join(cur, d.name))
-          }, `📁 ${d.name}`))
-        ) : h8("div", { className: "dc-empty" }, "此目录下没有子文件夹（可直接点击「选择当前目录」）"),
-        h8("div", { className: "dc-hint" }, `只显示文件夹（此处另有 ${files.length} 个文件未显示）。`)
-      )
-    );
-  }
-  function SubSettingsDialog({ sub, notify, onClose, onSaved }) {
-    const [name, setName] = React8.useState(sub.name || "");
-    const [filter, setFilter] = React8.useState(sub.filter || "all");
-    const [latestOnly, setLatestOnly] = React8.useState(!!sub.latestOnly);
-    const [autoDownload, setAutoDownload] = React8.useState(!!sub.autoDownload);
-    const [busy, setBusy] = React8.useState(false);
-    const [cloudOn, setCloudOn] = React8.useState(!!(sub.cloud && sub.cloud.provider === "ugreen"));
-    const [dest, setDest] = React8.useState(sub.cloud && sub.cloud.dest || "");
-    const [autoUpload, setAutoUpload] = React8.useState(!!(sub.cloud && sub.cloud.autoUpload));
-    const [deleteLocal, setDeleteLocal] = React8.useState(!!(sub.cloud && sub.cloud.deleteLocal));
-    const [ug, setUg] = React8.useState(null);
-    const [ugStatus, setUgStatus] = React8.useState(null);
-    const [pickerOpen, setPickerOpen] = React8.useState(false);
-    React8.useEffect(() => {
-      let alive = true;
-      rpc("ugreen:config").then((res) => {
-        if (alive) {
-          setUg(res && res.config);
-          setUgStatus(res && res.status);
-        }
-      }).catch(() => {
-        if (alive) setUgStatus({ ok: false, error: "无法读取绿联云配置" });
-      });
-      return () => {
-        alive = false;
-      };
-    }, []);
-    const save = async () => {
-      if (!name.trim()) return notify("订阅名称不能为空", "error");
-      if (cloudOn && !String(dest || "").trim()) return notify("请先在「云同步（绿联云）」中选择上传位置", "error");
-      setBusy(true);
-      try {
-        const cloud = cloudOn ? { provider: "ugreen", dest: String(dest).trim(), autoUpload: !!autoUpload, deleteLocal: !!deleteLocal } : null;
-        await rpc("subs:settings", {
-          key: sub.key,
-          name: name.trim(),
-          filter,
-          latestOnly: sub.site === "bilibili" ? latestOnly : false,
-          autoDownload,
-          cloud
-        });
-        notify("订阅设置已保存");
-        onSaved && onSaved();
-        onClose && onClose();
-      } catch (e) {
-        notify(errText(e), "error");
-      } finally {
-        setBusy(false);
-      }
-    };
-    return h8(
-      React8.Fragment,
-      null,
-      h8(
-        Modal,
-        {
-          title: "订阅设置",
-          onClose,
-          width: 520,
-          footer: h8(
-            React8.Fragment,
-            null,
-            h8(Btn, { onClick: onClose }, "取消"),
-            h8(Btn, { variant: "primary", onClick: save, disabled: busy }, busy ? h8(Spinner, null) : "保存")
-          )
-        },
-        h8(
-          "div",
-          { className: "dc-col", style: { gap: 12 } },
-          h8(
-            Field,
-            { label: "订阅名称", hint: "最多 60 个字符" },
-            h8("input", { className: "dc-input", value: name, maxLength: 60, onChange: (e) => setName(e.target.value) })
-          ),
-          h8(
-            Field,
-            { label: "更新范围" },
-            h8(
-              "select",
-              { className: "dc-input dc-select", value: filter, onChange: (e) => setFilter(e.target.value) },
-              h8("option", { value: "all" }, "全部视频"),
-              h8("option", { value: "normal" }, "仅普通视频"),
-              h8("option", { value: "charging" }, "仅充电视频")
-            )
-          ),
-          sub.site === "bilibili" ? h8(
-            "div",
-            { className: "dc-col", style: { gap: 4 } },
-            h8(Checkbox, { checked: latestOnly, onChange: setLatestOnly, label: "仅拉取最新视频（遇到已下载 / 已忽略的视频即停止向前翻页）" }),
-            h8("span", { className: "dc-hint" }, "开启后可减少请求；关闭时会翻完整个列表以发现所有待下载视频。")
-          ) : h8("div", { className: "dc-hint" }, "「仅拉取最新视频」仅 B 站 UP 主订阅可用。"),
-          h8(
-            "div",
-            { className: "dc-col", style: { gap: 4 } },
-            h8(Checkbox, { checked: autoDownload, onChange: setAutoDownload, label: "发现新视频时自动下载" }),
-            h8("span", { className: "dc-hint" }, "后台自动检测需在「设置 → 订阅下载」中开启；检测间隔也在那里设置。")
-          ),
-          h8(
-            Field,
-            { label: "云同步（绿联云）" },
-            h8(
-              "div",
-              { className: "dc-col", style: { gap: 6 } },
-              h8(Checkbox, { checked: cloudOn, onChange: setCloudOn, label: "开启云同步：把该订阅已下载的媒体上传到绿联云" }),
-              cloudOn ? h8(
-                React8.Fragment,
-                null,
-                h8(
-                  "div",
-                  { className: "dc-hint" },
-                  ug && ug.hasPassword ? `绿联云账号：${ug.username || "（未填）"}（${ugStatus && ugStatus.ok ? "已登录" : "未登录：" + (ugStatus && ugStatus.error || "请先在设置中登录")}）` : "尚未配置绿联云账号：请先到「设置 → 账号管理 → 绿联云」填写账号并登录。"
-                ),
-                h8(
-                  "div",
-                  { className: "dc-row", style: { gap: 6 } },
-                  h8("input", { className: "dc-input", style: { flex: "1 1 auto" }, value: dest, placeholder: "上传位置（请在右侧选择）", readOnly: true, title: dest }),
-                  h8(Btn, { size: "sm", onClick: () => setPickerOpen(true) }, "浏览目录…")
-                ),
-                h8(Checkbox, { checked: autoUpload, onChange: setAutoUpload, label: "下载完成后自动上传新完成的视频" }),
-                h8(Checkbox, { checked: deleteLocal, onChange: setDeleteLocal, label: "上传成功后删除本地文件" }),
-                h8("span", { className: "dc-hint" }, "同名同大小视为已上传，自动跳过；展开订阅卡片后可用「立即同步」。")
-              ) : h8("span", { className: "dc-hint" }, "关闭后保存会删除该订阅的云同步设置；已上传到云端和本地的文件不受影响。")
-            )
-          ),
-          sub.ignored && sub.ignored.length ? h8("div", { className: "dc-hint" }, `该订阅有 ${sub.ignored.length} 个已忽略的视频，可在订阅详情中恢复。`) : null
-        )
-      ),
-      pickerOpen ? h8(CloudDirPicker, {
-        initialPath: dest || "/volume1",
-        notify,
-        onClose: () => setPickerOpen(false),
-        onPick: (p) => {
-          setDest(p);
-          setCloudOn(true);
-        }
-      }) : null
-    );
-  }
-
   // src/client/App.jsx
-  var h9 = React9.createElement;
+  var h10 = React10.createElement;
   var NAV = [
     { id: "fetch", label: "资源获取" },
     { id: "subs", label: "订阅" },
     { id: "files", label: "资源管理" },
+    { id: "filetags", label: "共享标签" },
     { id: "settings", label: "设置" }
   ];
   function App() {
-    const [nav, setNav] = React9.useState("fetch");
-    const [booting, setBooting] = React9.useState(true);
-    const [bootErr, setBootErr] = React9.useState("");
-    const [settings, setSettings] = React9.useState(null);
-    const [tasks, setTasks] = React9.useState([]);
-    const [subs, setSubs] = React9.useState([]);
-    const [uploads, setUploads] = React9.useState([]);
-    const [uploadProg, setUploadProg] = React9.useState(null);
-    const [fileVersion, setFileVersion] = React9.useState(0);
-    const [version, setVersion] = React9.useState(null);
-    const [auth, setAuth] = React9.useState({ loggedIn: false });
-    const [toast, setToast] = React9.useState(null);
-    const [dialog, setDialog] = React9.useState(null);
-    const [subSettingsKey, setSubSettingsKey] = React9.useState(null);
-    const [settingsTab, setSettingsTab] = React9.useState("sub");
-    const [engineProg, setEngineProg] = React9.useState(null);
-    const [engineAutoKey, setEngineAutoKey] = React9.useState(0);
-    const [enginePrompt, setEnginePrompt] = React9.useState(false);
-    const enginePrompted = React9.useRef(false);
-    const toastTimer = React9.useRef(0);
-    const notify = React9.useCallback((message, kind) => {
+    const [nav, setNav] = React10.useState("fetch");
+    const [booting, setBooting] = React10.useState(true);
+    const [bootErr, setBootErr] = React10.useState("");
+    const [settings, setSettings] = React10.useState(null);
+    const [tasks, setTasks] = React10.useState([]);
+    const [subs, setSubs] = React10.useState([]);
+    const [uploads, setUploads] = React10.useState([]);
+    const [uploadProg, setUploadProg] = React10.useState(null);
+    const [fileVersion, setFileVersion] = React10.useState(0);
+    const [version, setVersion] = React10.useState(null);
+    const [auth, setAuth] = React10.useState({ loggedIn: false });
+    const [toast, setToast] = React10.useState(null);
+    const [dialog, setDialog] = React10.useState(null);
+    const [subSettingsKey, setSubSettingsKey] = React10.useState(null);
+    const [settingsTab, setSettingsTab] = React10.useState("sub");
+    const [engineProg, setEngineProg] = React10.useState(null);
+    const [engineAutoKey, setEngineAutoKey] = React10.useState(0);
+    const [enginePrompt, setEnginePrompt] = React10.useState(false);
+    const enginePrompted = React10.useRef(false);
+    const toastTimer = React10.useRef(0);
+    const notify = React10.useCallback((message, kind) => {
       setToast({ message, kind: kind || "info" });
       clearTimeout(toastTimer.current);
       toastTimer.current = setTimeout(() => setToast(null), kind === "error" ? 5e3 : 3200);
     }, []);
-    const reloadSubs = React9.useCallback(async () => {
+    const reloadSubs = React10.useCallback(async () => {
       try {
         const list = await rpc("subs:list");
         setSubs(Array.isArray(list) ? list : []);
@@ -2926,28 +3390,28 @@ var __dshDreamCatcherClient = (() => {
         notify(errText(e), "error");
       }
     }, [notify]);
-    const refreshUploads = React9.useCallback(async () => {
+    const refreshUploads = React10.useCallback(async () => {
       try {
         const list = await rpc("uploads:list");
         setUploads(Array.isArray(list) ? list : []);
       } catch {
       }
     }, []);
-    const refreshAuth = React9.useCallback(async () => {
+    const refreshAuth = React10.useCallback(async () => {
       try {
         const st = await rpc("auth:status");
         setAuth(st && typeof st === "object" ? st : { loggedIn: false });
       } catch {
       }
     }, []);
-    const refreshVersion = React9.useCallback(async () => {
+    const refreshVersion = React10.useCallback(async () => {
       try {
         const v = await rpc("app:version");
         if (v) setVersion(v);
       } catch {
       }
     }, []);
-    React9.useEffect(() => {
+    React10.useEffect(() => {
       let alive = true;
       const load = async () => {
         const [s, t, sb, v, up] = await Promise.allSettled([
@@ -3012,42 +3476,42 @@ var __dshDreamCatcherClient = (() => {
     const uploadPercent = uploadProg && Number(uploadProg.total) > 0 ? Math.min(100, Math.round((Number(uploadProg.done) || 0) / Number(uploadProg.total) * 100)) : 0;
     const busy = !!(running.length || queued.length || uploadingNow);
     const subSettings = subSettingsKey ? subs.find((s) => s.key === subSettingsKey) || null : null;
-    const filesTick = React9.useMemo(() => `${tasks.filter((t) => t.status === "done").length}:${fileVersion}`, [tasks, fileVersion]);
-    const doneTick = React9.useMemo(() => tasks.filter((t) => t.status === "done" || t.status === "failed" || t.status === "canceled" || t.status === "interrupted").length, [tasks]);
+    const filesTick = React10.useMemo(() => `${tasks.filter((t) => t.status === "done").length}:${fileVersion}`, [tasks, fileVersion]);
+    const doneTick = React10.useMemo(() => tasks.filter((t) => t.status === "done" || t.status === "failed" || t.status === "canceled" || t.status === "interrupted").length, [tasks]);
     const openEngineUpdate = () => {
       setEnginePrompt(false);
       setSettingsTab("about");
       setNav("settings");
       setEngineAutoKey((k) => k + 1);
     };
-    return h9(
-      React9.Fragment,
+    return h10(
+      React10.Fragment,
       null,
-      h9(
+      h10(
         "div",
         { className: "dc-top" },
-        h9("span", { className: "dc-logo" }, h9(DreamCatcherIcon, { size: 20 })),
-        h9("span", { className: "dc-title" }, "捕梦网"),
-        version && version.version ? h9("span", { className: "dc-ver" }, `v${version.version}`) : null,
-        h9("span", { className: "dc-top-spacer" }),
-        h9(
+        h10("span", { className: "dc-logo" }, h10(DreamCatcherIcon, { size: 20 })),
+        h10("span", { className: "dc-title" }, "捕梦网"),
+        version && version.version ? h10("span", { className: "dc-ver" }, `v${version.version}`) : null,
+        h10("span", { className: "dc-top-spacer" }),
+        h10(
           "span",
           { className: "dc-state", title: "当前下载状态" },
-          h9("span", { className: `dc-state-dot${busy ? " is-busy" : ""}` }),
+          h10("span", { className: `dc-state-dot${busy ? " is-busy" : ""}` }),
           running.length ? `下载中 ${running.length} 个${queued.length ? ` · 排队 ${queued.length}` : ""}${totalSpeed ? ` · ${fmtSpeed(totalSpeed)}` : ""}` : queued.length ? `排队 ${queued.length} 个` : uploadingNow ? `上传中 ${uploadPercent}%` : "空闲",
           uploadingNow && running.length ? ` · 上传 ${uploadPercent}%` : null
         ),
-        h9(
+        h10(
           "button",
           { type: "button", className: "dc-badge-btn", onClick: () => setDialog("tasks"), title: "查看下载与上传任务列表" },
           "任务列表",
-          h9("span", { className: `dc-badge-num${busy ? " is-on" : ""}` }, tasks.length + (uploadingNow ? 1 : 0))
+          h10("span", { className: `dc-badge-num${busy ? " is-on" : ""}` }, tasks.length + (uploadingNow ? 1 : 0))
         )
       ),
-      h9(
+      h10(
         "div",
         { className: "dc-nav", role: "tablist" },
-        NAV.map((n) => h9("button", {
+        NAV.map((n) => h10("button", {
           key: n.id,
           type: "button",
           role: "tab",
@@ -3056,24 +3520,25 @@ var __dshDreamCatcherClient = (() => {
           onClick: () => setNav(n.id)
         }, n.label))
       ),
-      h9(
+      h10(
         "div",
         { className: "dc-content" },
-        booting ? h9("div", { className: "dc-page" }, h9("div", { className: "dc-empty" }, h9(Spinner, { label: "正在连接捕梦网宿主…" }))) : bootErr ? h9(
+        booting ? h10("div", { className: "dc-page" }, h10("div", { className: "dc-empty" }, h10(Spinner, { label: "正在连接捕梦网宿主…" }))) : bootErr ? h10(
           "div",
           { className: "dc-page" },
-          h9(Notice, { tone: "error" }, `无法连接插件宿主：${bootErr}`),
-          h9("div", { className: "dc-row" }, h9(Btn, { onClick: () => window.location.reload() }, "重新加载"))
-        ) : h9(
-          React9.Fragment,
+          h10(Notice, { tone: "error" }, `无法连接插件宿主：${bootErr}`),
+          h10("div", { className: "dc-row" }, h10(Btn, { onClick: () => window.location.reload() }, "重新加载"))
+        ) : h10(
+          React10.Fragment,
           null,
-          nav === "fetch" && h9(FetchPage, { settings, tasks, notify, auth }),
-          nav === "subs" && h9(SubsPage, { subs, settings, notify, auth, reloadSubs, doneTick, tasks, onOpenSettings: (key) => {
+          nav === "fetch" && h10(FetchPage, { settings, tasks, notify, auth }),
+          nav === "subs" && h10(SubsPage, { subs, settings, notify, auth, reloadSubs, doneTick, tasks, onOpenSettings: (key) => {
             setSubSettingsKey(key);
             setDialog("subSettings");
           } }),
-          nav === "files" && h9(FilesPage, { notify, filesTick }),
-          nav === "settings" && h9(SettingsPage, {
+          nav === "files" && h10(FilesPage, { notify, filesTick }),
+          nav === "filetags" && h10(FileTagsPage, { notify }),
+          nav === "settings" && h10(SettingsPage, {
             settings,
             version,
             auth,
@@ -3092,8 +3557,8 @@ var __dshDreamCatcherClient = (() => {
           })
         )
       ),
-      toast ? h9("div", { className: `dc-toast${toast.kind === "error" ? " dc-toast-error" : ""}`, role: "status" }, toast.message) : null,
-      dialog === "tasks" && h9(TasksDialog, {
+      toast ? h10("div", { className: `dc-toast${toast.kind === "error" ? " dc-toast-error" : ""}`, role: "status" }, toast.message) : null,
+      dialog === "tasks" && h10(TasksDialog, {
         tasks,
         uploads,
         uploadProg,
@@ -3104,7 +3569,7 @@ var __dshDreamCatcherClient = (() => {
           reloadSubs();
         }
       }),
-      dialog === "subSettings" && subSettings && h9(SubSettingsDialog, {
+      dialog === "subSettings" && subSettings && h10(SubSettingsDialog, {
         sub: subSettings,
         notify,
         onClose: () => setDialog(null),
@@ -3112,29 +3577,29 @@ var __dshDreamCatcherClient = (() => {
           reloadSubs();
         }
       }),
-      enginePrompt && version && version.engines ? h9(
+      enginePrompt && version && version.engines ? h10(
         Modal,
         {
           title: "未检测到下载引擎",
           onClose: () => setEnginePrompt(false),
-          footer: h9(
-            React9.Fragment,
+          footer: h10(
+            React10.Fragment,
             null,
-            h9(Btn, { onClick: () => setEnginePrompt(false) }, "稍后再说"),
-            h9(Btn, { variant: "primary", onClick: openEngineUpdate }, "一键下载并前往设置")
+            h10(Btn, { onClick: () => setEnginePrompt(false) }, "稍后再说"),
+            h10(Btn, { variant: "primary", onClick: openEngineUpdate }, "一键下载并前往设置")
           )
         },
-        h9(
+        h10(
           "div",
           { className: "dc-col", style: { gap: 10 } },
-          h9("div", null, "捕梦网需要 yt-dlp 与 ffmpeg 才能解析和下载视频，当前尚未安装："),
-          h9(
+          h10("div", null, "捕梦网需要 yt-dlp 与 ffmpeg 才能解析和下载视频，当前尚未安装："),
+          h10(
             "div",
             { className: "dc-row", style: { gap: 6, flexWrap: "wrap" } },
-            version.engines.ytdlp === false ? h9(Tag, { tone: "warn" }, "yt-dlp 未安装") : null,
-            version.engines.ffmpeg === false ? h9(Tag, { tone: "warn" }, "ffmpeg 未安装") : null
+            version.engines.ytdlp === false ? h10(Tag, { tone: "warn" }, "yt-dlp 未安装") : null,
+            version.engines.ffmpeg === false ? h10(Tag, { tone: "warn" }, "ffmpeg 未安装") : null
           ),
-          h9("div", { className: "dc-hint" }, "点击「一键下载并前往设置」会打开「设置 → 更新」并自动开始下载（需联网，首次约 240 MB）；下载进度会显示在更新卡片中。")
+          h10("div", { className: "dc-hint" }, "点击「一键下载并前往设置」会打开「设置 → 更新」并自动开始下载（需联网，首次约 240 MB）；下载进度会显示在更新卡片中。")
         )
       ) : null
     );
@@ -3276,16 +3741,16 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 `;
 
   // src/client/index.jsx
-  var h10 = React10.createElement;
+  var h11 = React11.createElement;
   function PanelIcon({ size = 18 }) {
-    return h10(DreamCatcherIcon, { size });
+    return h11(DreamCatcherIcon, { size });
   }
   function Panel() {
-    return h10(
+    return h11(
       "div",
       { className: "dc-root" },
-      h10("style", null, CSS),
-      h10(App)
+      h11("style", null, CSS),
+      h11(App)
     );
   }
   var PANEL_ID = "dsh-dreamcatcher";
