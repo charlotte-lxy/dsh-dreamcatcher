@@ -143,6 +143,7 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-cf-thumb-wrap{position:relative;width:100%;aspect-ratio:16/10;border-radius:6px;overflow:hidden;background:var(--dc-fill);display:flex;align-items:center;justify-content:center}
 .dc-cf-thumb{width:100%;height:100%;object-fit:cover;display:block;background:var(--dc-fill)}
 .dc-cf-thumb-icon{font-size:30px;display:flex;align-items:center;justify-content:center;background:transparent}
+.dc-cf-thumb-pending{background:var(--dc-fill);opacity:.55}
 .dc-cf-folder-icon{font-size:38px}
 .dc-cf-play{position:absolute;right:8px;bottom:8px;width:26px;height:26px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font-size:11px;line-height:26px;text-align:center;pointer-events:none}
 .dc-cf-tile-name{font-size:12.5px;font-weight:500;word-break:break-all;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.4}

@@ -34,23 +34,145 @@ function crumbsOf(p) {
   return parts.map((name, i) => ({ name, path: '/' + parts.slice(0, i + 1).join('/') }))
 }
 
-// 缩略图：图片直接用流地址懒加载；视频用 <video> 首帧（#t=0.5）；音频与其他类型用图标兜底。
-function Thumb({ kind, path, name }) {
-  const [failed, setFailed] = React.useState(false)
-  const src = streamUrl(path)
-  if (kind === 'image' && !failed) {
-    return h('img', {
-      className: 'dc-cf-thumb', src, alt: name || '图片', loading: 'lazy', decoding: 'async',
-      onError: () => setFailed(true),
+// 视频缩略图：离屏 <video> 捕获首帧到 canvas 后立即释放 src 与连接。
+// 直接常驻 <video preload="metadata"> 缩略图会长期占用开放式 Range 连接，目录里视频多时会占满
+// 浏览器同源连接池，导致播放时拖动进度条发出的新 Range 请求排队、迟迟跳不过去。
+const THUMB_CONCURRENCY = 2
+const THUMB_CACHE_MAX = 160
+const videoThumbs = new Map() // path -> dataURL | null(失败)
+const thumbQueue = []
+let thumbsActive = 0
+
+function rememberThumb(path, value) {
+  if (videoThumbs.has(path)) videoThumbs.delete(path)
+  videoThumbs.set(path, value)
+  while (videoThumbs.size > THUMB_CACHE_MAX) videoThumbs.delete(videoThumbs.keys().next().value)
+}
+
+function pumpThumbs() {
+  while (thumbsActive < THUMB_CONCURRENCY && thumbQueue.length) {
+    const item = thumbQueue.shift()
+    if (item.cancelled) { item.resolve(null); continue }
+    thumbsActive += 1
+    Promise.resolve().then(() => item.task()).then((v) => item.resolve(v), () => item.resolve(null)).finally(() => {
+      thumbsActive -= 1
+      pumpThumbs()
     })
   }
-  if (kind === 'video' && !failed) {
+}
+
+function requestVideoThumb(path, src) {
+  let cancelled = false
+  let abortActive = null
+  const item = {
+    cancelled: false,
+    resolve: () => {},
+    task: () => new Promise((resolve) => {
+      let done = false
+      let timer = null
+      const video = document.createElement('video')
+      video.muted = true
+      video.playsInline = true
+      video.preload = 'metadata'
+      video.tabIndex = -1
+      video.setAttribute('aria-hidden', 'true')
+      function finish(value) {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        abortActive = null
+        video.removeEventListener('loadeddata', draw)
+        video.removeEventListener('canplay', draw)
+        video.removeEventListener('seeked', draw)
+        video.removeEventListener('error', onError)
+        video.removeAttribute('src')
+        try { video.load() } catch (e) { /* ignore */ }
+        if (!cancelled && value) rememberThumb(path, value)
+        resolve(value)
+      }
+      function draw() {
+        if (done) return
+        try {
+          if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return
+          const w = 320
+          const hgt = Math.max(1, Math.round(w * video.videoHeight / video.videoWidth))
+          const canvas = document.createElement('canvas')
+          canvas.width = w
+          canvas.height = hgt
+          const ctx = canvas.getContext('2d')
+          ctx.fillStyle = '#000'
+          ctx.fillRect(0, 0, w, hgt)
+          ctx.drawImage(video, 0, 0, w, hgt)
+          finish(canvas.toDataURL('image/jpeg', 0.72))
+        } catch (e) { finish(null) }
+      }
+      function onError() { finish(null) }
+      timer = setTimeout(() => finish(null), 15000)
+      abortActive = () => finish(null)
+      video.addEventListener('loadeddata', draw)
+      video.addEventListener('canplay', draw)
+      video.addEventListener('seeked', draw)
+      video.addEventListener('error', onError)
+      video.src = src + '#t=0.5'
+    }),
+  }
+  let settled = false
+  const promise = new Promise((resolve) => {
+    item.resolve = (value) => {
+      if (settled) return
+      settled = true
+      resolve(value)
+    }
+  })
+  thumbQueue.push(item)
+  pumpThumbs()
+  return {
+    promise,
+    cancel() {
+      cancelled = true
+      item.cancelled = true
+      if (abortActive) abortActive()
+      else item.resolve(null)
+    },
+  }
+}
+
+// 缩略图：图片直接用流地址懒加载；视频用 canvas 首帧图；音频与其他类型用图标兜底。
+function Thumb({ kind, path, name, paused }) {
+  const [bad, setBad] = React.useState(false)
+  const [phase, setPhase] = React.useState('pending') // 视频：pending | ok | failed
+  const [poster, setPoster] = React.useState('')
+  const src = streamUrl(path)
+
+  React.useEffect(() => {
+    setBad(false)
+    if (kind !== 'video') return undefined
+    if (paused) return undefined // 预览打开时暂停缩略图：取消排队与正在捕获的任务，把连接和带宽让给播放器
+    const cached = videoThumbs.get(path) // undefined=未缓存，null=失败，字符串=首帧图
+    if (cached) { setPoster(cached); setPhase('ok'); return undefined }
+    if (cached === null) { setPoster(''); setPhase('failed'); return undefined }
+    setPoster('')
+    setPhase('pending')
+    const req = requestVideoThumb(path, src)
+    let alive = true
+    req.promise.then((value) => {
+      if (!alive) return
+      if (value) { setPoster(value); setPhase('ok') } else setPhase('failed')
+    })
+    return () => { alive = false; req.cancel() }
+  }, [kind, path, src, paused])
+
+  if (kind === 'image' && !bad) {
+    return h('img', {
+      className: 'dc-cf-thumb', src, alt: name || '图片', loading: 'lazy', decoding: 'async',
+      onError: () => setBad(true),
+    })
+  }
+  if (kind === 'video' && phase !== 'failed') {
     return h(React.Fragment, null,
-      h('video', {
-        className: 'dc-cf-thumb', key: path, src: src + '#t=0.5', muted: true, playsInline: true,
-        preload: 'metadata', tabIndex: -1, 'aria-hidden': 'true',
-        onError: () => setFailed(true),
-      }),
+      phase === 'ok' && poster
+        ? h('img', { className: 'dc-cf-thumb', src: poster, alt: name || '视频', draggable: false })
+        : h('div', { className: 'dc-cf-thumb dc-cf-thumb-pending' }),
       h('span', { className: 'dc-cf-play' }, '▶'))
   }
   return h('div', { className: 'dc-cf-thumb dc-cf-thumb-icon' }, kind === 'video' ? '🎬' : kind === 'audio' ? '🎵' : kind === 'image' ? '🖼️' : '📄')
@@ -192,7 +314,7 @@ export function CloudFiles({ notify }) {
                 key: 'f:' + (f.path || f.name), type: 'button', className: 'dc-cf-tile',
                 title: f.path || f.name, onClick: () => setViewing({ file: f, kind }),
               },
-                h('div', { className: 'dc-cf-thumb-wrap' }, h(Thumb, { kind, path: f.path, name: f.name })),
+                h('div', { className: 'dc-cf-thumb-wrap' }, h(Thumb, { kind, path: f.path, name: f.name, paused: !!viewing })),
                 h('div', { className: 'dc-cf-tile-name' }, f.name || '未命名'),
                 h('div', { className: 'dc-cf-tile-sub' },
                   h('span', null, KIND_LABEL[kind]),

@@ -1754,34 +1754,164 @@ var __dshDreamCatcherClient = (() => {
     const parts = String(p || "").split("/").filter(Boolean);
     return parts.map((name, i) => ({ name, path: "/" + parts.slice(0, i + 1).join("/") }));
   }
-  function Thumb2({ kind, path, name }) {
-    const [failed, setFailed] = React7.useState(false);
+  var THUMB_CONCURRENCY = 2;
+  var THUMB_CACHE_MAX = 160;
+  var videoThumbs = /* @__PURE__ */ new Map();
+  var thumbQueue = [];
+  var thumbsActive = 0;
+  function rememberThumb(path, value) {
+    if (videoThumbs.has(path)) videoThumbs.delete(path);
+    videoThumbs.set(path, value);
+    while (videoThumbs.size > THUMB_CACHE_MAX) videoThumbs.delete(videoThumbs.keys().next().value);
+  }
+  function pumpThumbs() {
+    while (thumbsActive < THUMB_CONCURRENCY && thumbQueue.length) {
+      const item = thumbQueue.shift();
+      if (item.cancelled) {
+        item.resolve(null);
+        continue;
+      }
+      thumbsActive += 1;
+      Promise.resolve().then(() => item.task()).then((v) => item.resolve(v), () => item.resolve(null)).finally(() => {
+        thumbsActive -= 1;
+        pumpThumbs();
+      });
+    }
+  }
+  function requestVideoThumb(path, src) {
+    let cancelled = false;
+    let abortActive = null;
+    const item = {
+      cancelled: false,
+      resolve: () => {
+      },
+      task: () => new Promise((resolve) => {
+        let done = false;
+        let timer = null;
+        const video = document.createElement("video");
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = "metadata";
+        video.tabIndex = -1;
+        video.setAttribute("aria-hidden", "true");
+        function finish(value) {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          abortActive = null;
+          video.removeEventListener("loadeddata", draw);
+          video.removeEventListener("canplay", draw);
+          video.removeEventListener("seeked", draw);
+          video.removeEventListener("error", onError);
+          video.removeAttribute("src");
+          try {
+            video.load();
+          } catch (e) {
+          }
+          if (!cancelled && value) rememberThumb(path, value);
+          resolve(value);
+        }
+        function draw() {
+          if (done) return;
+          try {
+            if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+            const w = 320;
+            const hgt = Math.max(1, Math.round(w * video.videoHeight / video.videoWidth));
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = hgt;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#000";
+            ctx.fillRect(0, 0, w, hgt);
+            ctx.drawImage(video, 0, 0, w, hgt);
+            finish(canvas.toDataURL("image/jpeg", 0.72));
+          } catch (e) {
+            finish(null);
+          }
+        }
+        function onError() {
+          finish(null);
+        }
+        timer = setTimeout(() => finish(null), 15e3);
+        abortActive = () => finish(null);
+        video.addEventListener("loadeddata", draw);
+        video.addEventListener("canplay", draw);
+        video.addEventListener("seeked", draw);
+        video.addEventListener("error", onError);
+        video.src = src + "#t=0.5";
+      })
+    };
+    let settled = false;
+    const promise = new Promise((resolve) => {
+      item.resolve = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+    });
+    thumbQueue.push(item);
+    pumpThumbs();
+    return {
+      promise,
+      cancel() {
+        cancelled = true;
+        item.cancelled = true;
+        if (abortActive) abortActive();
+        else item.resolve(null);
+      }
+    };
+  }
+  function Thumb2({ kind, path, name, paused }) {
+    const [bad, setBad] = React7.useState(false);
+    const [phase, setPhase] = React7.useState("pending");
+    const [poster, setPoster] = React7.useState("");
     const src = streamUrl(path);
-    if (kind === "image" && !failed) {
+    React7.useEffect(() => {
+      setBad(false);
+      if (kind !== "video") return void 0;
+      if (paused) return void 0;
+      const cached = videoThumbs.get(path);
+      if (cached) {
+        setPoster(cached);
+        setPhase("ok");
+        return void 0;
+      }
+      if (cached === null) {
+        setPoster("");
+        setPhase("failed");
+        return void 0;
+      }
+      setPoster("");
+      setPhase("pending");
+      const req = requestVideoThumb(path, src);
+      let alive = true;
+      req.promise.then((value) => {
+        if (!alive) return;
+        if (value) {
+          setPoster(value);
+          setPhase("ok");
+        } else setPhase("failed");
+      });
+      return () => {
+        alive = false;
+        req.cancel();
+      };
+    }, [kind, path, src, paused]);
+    if (kind === "image" && !bad) {
       return h7("img", {
         className: "dc-cf-thumb",
         src,
         alt: name || "图片",
         loading: "lazy",
         decoding: "async",
-        onError: () => setFailed(true)
+        onError: () => setBad(true)
       });
     }
-    if (kind === "video" && !failed) {
+    if (kind === "video" && phase !== "failed") {
       return h7(
         React7.Fragment,
         null,
-        h7("video", {
-          className: "dc-cf-thumb",
-          key: path,
-          src: src + "#t=0.5",
-          muted: true,
-          playsInline: true,
-          preload: "metadata",
-          tabIndex: -1,
-          "aria-hidden": "true",
-          onError: () => setFailed(true)
-        }),
+        phase === "ok" && poster ? h7("img", { className: "dc-cf-thumb", src: poster, alt: name || "视频", draggable: false }) : h7("div", { className: "dc-cf-thumb dc-cf-thumb-pending" }),
         h7("span", { className: "dc-cf-play" }, "▶")
       );
     }
@@ -1984,7 +2114,7 @@ var __dshDreamCatcherClient = (() => {
                 title: f.path || f.name,
                 onClick: () => setViewing({ file: f, kind })
               },
-              h7("div", { className: "dc-cf-thumb-wrap" }, h7(Thumb2, { kind, path: f.path, name: f.name })),
+              h7("div", { className: "dc-cf-thumb-wrap" }, h7(Thumb2, { kind, path: f.path, name: f.name, paused: !!viewing })),
               h7("div", { className: "dc-cf-tile-name" }, f.name || "未命名"),
               h7(
                 "div",
@@ -4059,6 +4189,7 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-cf-thumb-wrap{position:relative;width:100%;aspect-ratio:16/10;border-radius:6px;overflow:hidden;background:var(--dc-fill);display:flex;align-items:center;justify-content:center}
 .dc-cf-thumb{width:100%;height:100%;object-fit:cover;display:block;background:var(--dc-fill)}
 .dc-cf-thumb-icon{font-size:30px;display:flex;align-items:center;justify-content:center;background:transparent}
+.dc-cf-thumb-pending{background:var(--dc-fill);opacity:.55}
 .dc-cf-folder-icon{font-size:38px}
 .dc-cf-play{position:absolute;right:8px;bottom:8px;width:26px;height:26px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;font-size:11px;line-height:26px;text-align:center;pointer-events:none}
 .dc-cf-tile-name{font-size:12.5px;font-weight:500;word-break:break-all;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.4}

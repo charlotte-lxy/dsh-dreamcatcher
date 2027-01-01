@@ -234,6 +234,13 @@ dsh-dreamcatcher/
 - **验证**：`node scripts/build-client.mjs`（client.js 189.2kb）、`node --check client.js`、`node scripts/self-test.mjs`（0.2.11）、`node src/host/selftest.mjs`（31 组）、`node src/host/filetags.selftest.mjs`（25 组）全部通过；真实 NAS 探针：`/volume1/好康的/视频/二次元/3D/kamihikoki_mmd/哔哩哔哩 (゜-゜)つロ 干杯~-bilibili.png`、`/volume1/好康的/视频/三次元/枫花恋/IPX-291/IPX-291 .jpg`、`/volume1/好康的/视频/三次元/枫花恋/IPX-305/IPX-305 .jpg` 的 `openFileStream(range bytes=0-0)` 返回 206 与正确 `image/png` / `image/jpeg`；mp4 与 mp3 仍返回 206。
 - **说明**：页面交互与缩略图在 DSH 浏览器内的实际渲染待人工刷新后确认；视频缩略图依赖浏览器对 `<video preload="metadata" src="...#t=0.5">` 的首帧显示，失败时回退为类型图标。
 
+### 9.16 云视频拖动进度条不跳转修复（0.2.12，2027-01-01）
+- **问题**：用户反馈「播放过程中调整进度条好像不会跳转到对应位置播放」。复测 NAS 上游对 mp4/mp3 的任意 Range 均正确返回 206；DSH webServer 直接调用插件 handler 无缓冲；无头 Chrome 单视频预览 seek 正常（约 900ms，请求 `bytes=3507617792-`，`content-range: bytes 3507617792-8753641237/8753641238`）。
+- **根因**：`CloudFiles.jsx` 原 `Thumb` 用常驻 `<video preload="metadata" src="...#t=0.5">` 渲染视频缩略图，每个缩略图持续保持开放式 Range 请求并占用带宽（先 `bytes=0-` 再 `bytes=24641536-`，直到页面关闭才释放）；无头测试中 8 个缩略图同时存在时 seek 耗时升至约 3.8 秒（预览 metadata 也延迟到约 9 秒）。DSH webServer 源码与源码探针已排除服务端缓冲和 Modal 重挂载（`Modal` 受控、`video` key 稳定）。
+- **修复**：`src/client/pages/CloudFiles.jsx` 新增全局缩略图队列：离屏 `<video>`（muted / preload=metadata，`#t=0.5`）在 `loadeddata/canplay/seeked` 时绘制 320px 宽 canvas → JPEG dataURL，随后 `removeAttribute('src')` + `load()` 释放连接；并发上限 `THUMB_CONCURRENCY = 2`，`videoThumbs` 缓存最多 160 条，失败回退类型图标；`Thumb` 新增 `paused` 属性（`paused={!!viewing}`），预览打开时暂停并 `cancel()` 所有排队与进行中的任务（取消的运行中任务也会释放连接），关闭后自动重新请求；`src/client/styles.js` 新增 `.dc-cf-thumb-pending`。
+- **验证**：`node scripts/build-client.mjs`（client.js 193.4kb）、`node --check client.js`、`node scripts/self-test.mjs`（0.2.12）、`node src/host/selftest.mjs`（31 组）、`node src/host/filetags.selftest.mjs`（25 组）通过；无头 Chrome + CDP 测试（`.probe/seek-run.mjs` + `.probe/serve-seek.mjs`，本地 HTTP 驱动真实 `createStreamHandler` 访问真实 NAS）：单预览 seek ~900ms；canvas 缩略图 8 个未暂停时 seek 3775ms；预览打开后取消缩略图任务 seek 1208ms，`currentTime` 865.02→865.83 继续播放且无缩略图残留请求。
+- **说明**：无头测试页面模拟缩略图与预览结构，未在真实 DSH 页面中人工操作播放器控件；缩略图结果只存于内存缓存（刷新页面后重新捕获）。
+
 ## 6. 测试与验收策略
 
 - **单元测试（node:test）**：WBI 签名、文件名生成/清洗/截断（UP 名 ≤40、标题 ≤60、保留 `[BV号]`）、订阅过滤与待下载计算、忽略清单增删、时长 90% 判断、标签规范化与识别正则、云目录校验、代理模式选择。
