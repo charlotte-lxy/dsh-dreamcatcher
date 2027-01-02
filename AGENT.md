@@ -11,6 +11,14 @@
 - 推送后确认 `git status` 干净，且远端分支包含最新提交。
 - 只有用户明确要求「不要提交」时，才可跳过本规则。
 
+## 提交后同步更新本机 DSH 插件
+
+- 本机 `desktop` profile 中的 `dsh-dreamcatcher` 以链接方式指向本仓库（`D:\DSH Plugins\DSH-DreamCatcher`），运行的就是本仓库文件，不再是 GitHub 上的旧副本。
+- 每次 `git commit` + `git push` 完成后，必须调用 `plugin_manager` 的 `set_plugin`（target 为 `dsh-dreamcatcher`，`enabled: true`）触发 profile 重新组合，让运行中的 DSH 重新加载刚提交的 Host 与 Client 代码。
+- 如发现本机插件仍是旧版本或来源不是本仓库，先用 `plugin_manager` `remove_bundle`（target 为 `dsh-dreamcatcher`），再用 `install_bundle`（target 为本仓库绝对路径 `D:\DSH Plugins\DSH-DreamCatcher`）重新安装。
+- 完成后读取 `C:\Users\ovo\.dsh\profiles\desktop\node_modules\dsh-dreamcatcher\package.json` 的版本号，确认与本仓库 `package.json` 一致，并在回复中说明本机版本。
+- 修改了界面代码时，`client.js` 构建产物已包含在提交中；本机页面刷新后加载新界面。
+
 ## 其他约定
 
 - 这是一个面向 DeepSeek Harness 的轻量占位插件：保持「侧边栏『捕梦网』条目 + 只显示『捕梦网』字样的分页，暂不做其他功能」的范围，除非用户另有要求。
