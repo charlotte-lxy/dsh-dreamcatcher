@@ -285,6 +285,51 @@ try {
   assert.equal(r.ok, false)
   ok('tags:apply mergeTags / deleteTag：跨文件合并去重、删除保留文件条目、未知操作报错')
 
+  // P2：多选批量打标（attachTags / detachTags）与资源页筛选字段（site / duration）
+  r = await app.rpc({ channel: 'tags:apply', args: { op: { type: 'attachTags', paths: [path.join(dl, 'a.mp4'), path.join(dl, 'b.mp4')], tags: ['精选', '精选', ' 合集 '] } } })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.changed, true)
+  assert.equal(r.result.affectedFiles, 2)
+  const afterAttach = JSON.parse(fs.readFileSync(paths.tagsFile, 'utf8'))
+  assert.deepEqual(tagsOf(afterAttach, 'a.mp4'), ['中文字幕', '精选', '合集'])
+  assert.deepEqual(tagsOf(afterAttach, 'b.mp4'), ['中文字幕', '精选', '合集'])
+  r = await app.rpc({ channel: 'tags:apply', args: { op: { type: 'attachTags', paths: [path.join(dl, 'a.mp4')], tags: ['精选'] } } })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.changed, false, '已存在的标签不重复写入')
+  r = await app.rpc({ channel: 'tags:apply', args: { op: { type: 'detachTags', paths: [path.join(dl, 'a.mp4')], tags: ['精选'] } } })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.affectedFiles, 1)
+  const afterDetach = JSON.parse(fs.readFileSync(paths.tagsFile, 'utf8'))
+  assert.deepEqual(tagsOf(afterDetach, 'a.mp4'), ['中文字幕', '合集'])
+  assert.deepEqual(tagsOf(afterDetach, 'b.mp4'), ['中文字幕', '精选', '合集'], '移除只影响选中的文件')
+  r = await app.rpc({ channel: 'tags:apply', args: { op: { type: 'attachTags', paths: [path.join(dl, 'a.mp4')], tags: [] } } })
+  assert.equal(r.ok, false)
+  r = await app.rpc({ channel: 'tags:apply', args: { op: { type: 'detachTags', paths: [], tags: ['精选'] } } })
+  assert.equal(r.ok, false)
+  ok('tags:apply attachTags / detachTags：批量添加去重、移除仅影响选中文件、空参数拒绝')
+
+  const cFile = path.join(dl, 'c.mp4')
+  const dFile = path.join(dl, 'd.mp4')
+  fs.writeFileSync(cFile, Buffer.from('x'))
+  fs.writeFileSync(dFile, Buffer.from('x'))
+  fs.writeFileSync(paths.historyFile, JSON.stringify([
+    { id: 'h1', filename: 'c.mp4', site: 'bilibili', duration: 1300 },
+    { id: 'h2', filename: 'd.mp4', site: 'youtube', duration: 7200 },
+  ]))
+  const storeWithC = JSON.parse(fs.readFileSync(paths.tagsFile, 'utf8'))
+  storeWithC[path.resolve(cFile)] = { site: 'hanime', id: '999', tags: ['精选'], fetchedAt: 1 }
+  fs.writeFileSync(paths.tagsFile, JSON.stringify(storeWithC))
+  r = await app.rpc({ channel: 'files:list' })
+  assert.equal(r.ok, true)
+  const cInfo = r.result.files.find((f) => f.name === 'c.mp4')
+  const dInfo = r.result.files.find((f) => f.name === 'd.mp4')
+  assert.ok(cInfo && dInfo, 'files:list 应列出 c.mp4 与 d.mp4')
+  assert.equal(cInfo.site, 'hanime', '自动标签条目的站点优先')
+  assert.equal(cInfo.duration, 1300, '时长来自下载历史')
+  assert.equal(dInfo.site, 'youtube', '无自动标签条目时回退到下载历史的站点')
+  assert.equal(dInfo.duration, 7200)
+  ok('files:list 输出 site 与 duration（自动标签条目优先、下载历史回退）')
+
   // 7. 认证
   r = await app.rpc({ channel: 'auth:status' })
   assert.equal(r.ok, true)
@@ -397,6 +442,15 @@ try {
   assert.equal(r.result.latestOnly, true)
   assert.equal(r.result.autoDownload, true)
   ok('subs:settings 校验 name≤60 / filter 并保存设置')
+
+  // P2：订阅级固定标签（下载完成后自动附加；规范化并校验）
+  r = await app.rpc({ channel: 'subs:settings', args: { key: 'bilibili:up:1', fixedTags: [' 精选 ', '精选', '中字', '合集', 'a'.repeat(50)] } })
+  assert.equal(r.ok, true)
+  assert.deepEqual(r.result.fixedTags, ['精选', '中文字幕', '合集', 'a'.repeat(40)], '固定标签规范化、去重、别名折叠并截断')
+  r = await app.rpc({ channel: 'subs:settings', args: { key: 'bilibili:up:1', fixedTags: 'x' } })
+  assert.equal(r.ok, false)
+  assert.match(r.error.message, /字符串数组/)
+  ok('subs:settings fixedTags：规范化去重、长度截断、非数组拒绝')
 
   r = await app.rpc({ channel: 'subs:ignore', args: { key: 'bilibili:up:1', ids: ['BV1xx411c7mD'] } })
   assert.equal(r.ok, true)

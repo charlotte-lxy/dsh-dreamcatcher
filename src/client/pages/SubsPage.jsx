@@ -122,6 +122,7 @@ function SubCard({ sub, expanded, compare, compareLoading, selected, setSelected
           url: v.url || v.webpage_url || '', site: sub.site, id: v.id, title: v.title || v.id,
           uploader: v.subAuthor || sub.author || sub.name || '', duration: Number(v.duration) || 0,
           thumbnail: v.thumb || '',
+          subKey: sub.key,
         })
         ok++
       } catch (e) { if (!firstErr) firstErr = errText(e) }
@@ -142,7 +143,8 @@ function SubCard({ sub, expanded, compare, compareLoading, selected, setSelected
           sub.autoDownload ? h(Tag, { tone: 'ok' }, '自动下载') : null,
           sub.latestOnly ? h(Tag, null, '仅拉最新') : null,
           sub.filter && sub.filter !== 'all' ? h(Tag, null, FILTER_TEXT[sub.filter] || sub.filter) : null,
-          cloudCfg ? h(Tag, { tone: 'brand' }, '云同步') : null),
+          cloudCfg ? h(Tag, { tone: 'brand' }, '云同步') : null,
+          sub.fixedTags && sub.fixedTags.length ? h(Tag, null, `固定标签 ${sub.fixedTags.length}`) : null),
         h('div', { className: 'dc-item-sub' },
           h('span', null, `视频总数 ${total}`),
           h('span', null, `待下载 ${updatesCount != null ? updatesCount : '—'} 个`),
@@ -155,6 +157,11 @@ function SubCard({ sub, expanded, compare, compareLoading, selected, setSelected
             cloudCfg.deleteLocal ? h('span', null, '上传成功后删除本地') : null)
           : null,
         sub.author && sub.author !== sub.name ? h('div', { className: 'dc-hint' }, sub.author) : null),
+      sub.fixedTags && sub.fixedTags.length
+        ? h('div', { className: 'dc-row', style: { gap: 4, flexWrap: 'wrap', marginTop: 2 } },
+          h('span', { className: 'dc-hint' }, '固定标签'),
+          sub.fixedTags.map((t, i) => h(Tag, { key: `${t}-${i}`, title: String(t) }, String(t))))
+        : null,
       h('div', { className: 'dc-row', style: { gap: 6, flexShrink: 0 } },
         h(Btn, { size: 'sm', onClick: () => onCheck(sub), disabled: busy || compareLoading },
           busy ? h(Spinner, { label: '检查中' }) : '检查更新'),

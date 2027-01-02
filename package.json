@@ -1,6 +1,6 @@
 {
   "name": "dsh-dreamcatcher",
-  "version": "0.2.22",
+  "version": "0.2.23",
   "description": "Adds a Dreamcatcher video downloader, subscription and cloud panel to the DeepSeek Harness sidebar: Bilibili, Hanime and yt-dlp downloads, subscription checks, a shared download queue, media tags, a local media library, UGREEN cloud file manager/sync/streaming and shared file tags.",
   "private": false,
   "type": "module",

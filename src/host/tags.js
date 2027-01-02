@@ -328,6 +328,42 @@ export function applyAutoTagOp(store, op) {
       if (JSON.stringify(out) !== JSON.stringify(tags)) { next[k] = { ...v, tags: out }; affectedFiles++ }
       else next[k] = v
     }
+  } else if (type === 'attachTags') {
+    const names = normalizeTagNames(Array.isArray(o.tags) ? o.tags : (o.tags == null ? [] : [o.tags]))
+    if (!names.length) throw new Error('请至少提供一个要添加的标签')
+    const rawPaths = Array.isArray(o.paths) ? o.paths : (o.paths == null ? [] : [o.paths])
+    const targets = [...new Set(rawPaths.map((p) => path.resolve(String(p || ''))).filter(Boolean))]
+    if (!targets.length) throw new Error('请至少选择一个文件')
+    for (const [k, v] of Object.entries(base)) next[k] = v
+    for (const k of targets) {
+      const v = base[k]
+      const cur = v && Array.isArray(v.tags) ? normalizeTagNames(v.tags) : []
+      const merged = normalizeTagNames(cur.concat(names))
+      if (JSON.stringify(merged) !== JSON.stringify(cur)) {
+        next[k] = { ...(v || {}), tags: merged }
+        affectedFiles++
+      }
+    }
+    result.added = names
+    result.targets = targets.length
+  } else if (type === 'detachTags') {
+    const rawTags = Array.isArray(o.tags) ? o.tags : (o.tags == null ? [] : [o.tags])
+    const keys = new Set(rawTags.map((t) => canonicalTagKey(t)).filter(Boolean))
+    if (!keys.size) throw new Error('请至少提供一个要移除的标签')
+    const rawPaths = Array.isArray(o.paths) ? o.paths : (o.paths == null ? [] : [o.paths])
+    const targets = [...new Set(rawPaths.map((p) => path.resolve(String(p || ''))).filter(Boolean))]
+    if (!targets.length) throw new Error('请至少选择一个文件')
+    const targetSet = new Set(targets)
+    for (const [k, v] of Object.entries(base)) {
+      if (!targetSet.has(k)) { next[k] = v; continue }
+      const tags = Array.isArray(v.tags) ? v.tags : []
+      const out = tags.filter((t) => !keys.has(canonicalTagKey(t)))
+      if (out.length === tags.length) { next[k] = v; continue }
+      affectedFiles++
+      if (out.length) next[k] = { ...v, tags: out }
+    }
+    result.removed = [...keys]
+    result.targets = targets.length
   } else {
     throw new Error('未知的自动标签操作')
   }

@@ -238,6 +238,8 @@ export function SubSettingsDialog({ sub, notify, onClose, onSaved }) {
   const [latestOnly, setLatestOnly] = React.useState(!!sub.latestOnly)
   const [autoDownload, setAutoDownload] = React.useState(!!sub.autoDownload)
   const [busy, setBusy] = React.useState(false)
+  const [fixedTags, setFixedTags] = React.useState(Array.isArray(sub.fixedTags) ? sub.fixedTags.slice() : [])
+  const [fixInput, setFixInput] = React.useState('')
   const [cloudOn, setCloudOn] = React.useState(!!(sub.cloud && sub.cloud.provider === 'ugreen'))
   const [dest, setDest] = React.useState((sub.cloud && sub.cloud.dest) || '')
   const [autoUpload, setAutoUpload] = React.useState(!!(sub.cloud && sub.cloud.autoUpload))
@@ -254,6 +256,18 @@ export function SubSettingsDialog({ sub, notify, onClose, onSaved }) {
     return () => { alive = false }
   }, [])
 
+  const addFixed = (raw) => {
+    const parts = String(raw || '').split(/[,，、\n]/).map((s) => s.trim()).filter(Boolean)
+    if (!parts.length) return
+    const next = fixedTags.slice()
+    for (const p of parts) {
+      const name = p.slice(0, 40)
+      if (name && !next.some((t) => t.toLowerCase() === name.toLowerCase()) && next.length < 20) next.push(name)
+    }
+    setFixedTags(next)
+    setFixInput('')
+  }
+
   const save = async () => {
     if (!name.trim()) return notify('订阅名称不能为空', 'error')
     if (cloudOn && !String(dest || '').trim()) return notify('请先在「云同步（绿联云）」中选择上传位置', 'error')
@@ -266,6 +280,7 @@ export function SubSettingsDialog({ sub, notify, onClose, onSaved }) {
         key: sub.key, name: name.trim(), filter,
         latestOnly: sub.site === 'bilibili' ? latestOnly : false,
         autoDownload,
+        fixedTags,
         cloud,
       })
       notify('订阅设置已保存')
@@ -297,6 +312,22 @@ export function SubSettingsDialog({ sub, notify, onClose, onSaved }) {
       h('div', { className: 'dc-col', style: { gap: 4 } },
         h(Checkbox, { checked: autoDownload, onChange: setAutoDownload, label: '发现新视频时自动下载' }),
         h('span', { className: 'dc-hint' }, '后台自动检测需在「设置 → 订阅下载」中开启；检测间隔也在那里设置。')),
+      h(Field, { label: '固定标签', hint: '下载完成后自动附加到该订阅下载的文件上（可选，最多 20 个）' },
+        h('div', { className: 'dc-col', style: { gap: 6 } },
+          fixedTags.length
+            ? h('div', { className: 'dc-row', style: { gap: 4, flexWrap: 'wrap' } },
+              fixedTags.map((t, i) => h('span', { key: `${t}-${i}`, className: 'dc-tag', title: t },
+                t,
+                h('button', { type: 'button', className: 'dc-link', title: '移除该固定标签', onClick: () => setFixedTags(fixedTags.filter((_, j) => j !== i)) }, '×'))))
+            : null,
+          h('div', { className: 'dc-row', style: { gap: 6 } },
+            h('input', {
+              className: 'dc-input', style: { flex: '1 1 auto' }, value: fixInput, maxLength: 200,
+              placeholder: '输入标签名，回车或逗号分隔添加',
+              onChange: (e) => setFixInput(e.target.value),
+              onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); addFixed(fixInput) } },
+            }),
+            h(Btn, { size: 'sm', onClick: () => addFixed(fixInput), disabled: !fixInput.trim() }, '添加')))),
       h(Field, { label: '云同步（绿联云）' },
         h('div', { className: 'dc-col', style: { gap: 6 } },
           h(Checkbox, { checked: cloudOn, onChange: setCloudOn, label: '开启云同步：把该订阅已下载的媒体上传到绿联云' }),

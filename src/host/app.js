@@ -466,6 +466,7 @@ export class App {
       uploader: args.uploader != null ? String(args.uploader) : '',
       thumbnail: args.thumbnail != null ? String(args.thumbnail) : '',
       duration: Number(args.duration) || 0,
+      subKey: args.subKey != null ? String(args.subKey) : '',
       audioOnly: !!args.audioOnly,
       format: args.format != null && String(args.format).trim() ? String(args.format).trim() : undefined,
       maxHeight: args.maxHeight != null && args.maxHeight !== '' ? Number(args.maxHeight) : undefined,
@@ -592,7 +593,7 @@ export class App {
       }
       case 'subs:settings': {
         const patch = {}
-        for (const k of ['name', 'filter', 'latestOnly', 'autoDownload']) {
+        for (const k of ['name', 'filter', 'latestOnly', 'autoDownload', 'fixedTags']) {
           if (Object.prototype.hasOwnProperty.call(args, k) && args[k] !== undefined) patch[k] = args[k]
         }
         const key = String(args.key || '')

@@ -5,6 +5,7 @@ import { ensureDirs } from './store.js'
 import { normalizeSpaceUrl, listUpVideos } from './bilibili.js'
 import { parseSubscriptionUrl, listSubscription } from './hanime.js'
 import { scanMedia } from './files.js'
+import { normalizeTagNames } from './tags.js'
 
 const HANIME_ORIGIN = 'https://hanime1.me'
 const FILTERS = ['all', 'normal', 'charging']
@@ -25,6 +26,7 @@ export function normalizeSubscription(raw) {
     author: String(r.author || ''),
     filter: FILTERS.includes(r.filter) ? r.filter : 'all',
     latestOnly: !!r.latestOnly && site !== 'hanime',
+    fixedTags: normalizeTagNames(Array.isArray(r.fixedTags) ? r.fixedTags : []),
     autoDownload: !!r.autoDownload,
     ignored: Array.isArray(r.ignored) ? r.ignored.filter((x) => x && x.id != null) : [],
     updates: Array.isArray(r.updates) ? r.updates : [],
@@ -434,6 +436,10 @@ export function updateSubscriptionSettings(paths, key, patch = {}) {
     if (patch.autoDownload !== undefined) {
       if (typeof patch.autoDownload !== 'boolean') throw new Error('autoDownload 需为布尔值')
       next.autoDownload = patch.autoDownload
+    }
+    if (patch.fixedTags !== undefined) {
+      if (!Array.isArray(patch.fixedTags)) throw new Error('固定标签需为字符串数组')
+      next.fixedTags = normalizeTagNames(patch.fixedTags.map((t) => String(t))).slice(0, 20)
     }
     // 过滤条件变化后更新待下载列表
     if (patch.filter !== undefined) {

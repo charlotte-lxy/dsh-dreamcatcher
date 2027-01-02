@@ -8,6 +8,7 @@ import { streamDownload } from './proxyFetch.js'
 import * as hanime from './hanime.js'
 import { UA } from './auth.js'
 import { detectMedia, fetchTagsFor, loadTagStore, tagsForFile, saveTagStore, normalizeTagNames } from './tags.js'
+import { loadSubscriptions } from './subscriptions.js'
 
 const SITE_SET = ['bilibili', 'hanime', 'youtube', 'other']
 const ACTIVE = new Set(['queued', 'downloading'])
@@ -621,6 +622,24 @@ export class TaskManager {
         }
       }
     } catch { /* 标签拉取失败忽略 */ }
+    // 订阅固定标签：下载完成的文件自动附带该订阅预设的标签（即使无法从文件名识别站点）
+    try {
+      if (task.subKey) {
+        const sub = loadSubscriptions(this.paths).find((s) => s.key === task.subKey)
+        const fixed = sub && Array.isArray(sub.fixedTags) ? normalizeTagNames(sub.fixedTags) : []
+        if (fixed.length) {
+          const store = loadTagStore(this.paths)
+          const key = path.resolve(file)
+          const entry = store[key]
+          const cur = Array.isArray(entry && entry.tags) ? normalizeTagNames(entry.tags) : []
+          const merged = normalizeTagNames(cur.concat(fixed))
+          if (JSON.stringify(merged) !== JSON.stringify(cur)) {
+            store[key] = { ...(entry || {}), tags: merged }
+            saveTagStore(this.paths, store)
+          }
+        }
+      }
+    } catch { /* 固定标签失败忽略 */ }
   }
 
   _killRuntime(rt) {

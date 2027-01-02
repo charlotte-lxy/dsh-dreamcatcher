@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { MEDIA_EXTENSIONS, detectMedia, loadTagStore, tagsForFile, removeFileTag, saveTagStore, isMediaFile } from './tags.js'
+import { readJson } from './store.js'
 
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.wav', '.flac', '.ogg', '.opus', '.aac'])
 
@@ -65,9 +66,26 @@ export function displayName(relPath, rawName) {
 export function listFiles(root, paths) {
   const scan = scanMedia(root)
   const store = loadTagStore(paths)
+  // 下载记录里的时长与站点：用于资源页的内存筛选（未被记录的文件 duration 为 0）
+  const durByName = new Map()
+  const siteByName = new Map()
+  try {
+    const history = readJson(paths.historyFile, [])
+    if (Array.isArray(history)) {
+      for (const t of history) {
+        if (!t || !t.filename) continue
+        // publicTask 只保存最终文件名（不含目录），按文件名匹配当前目录里的媒体
+        const key = path.basename(String(t.filename)).toLowerCase()
+        const dur = Number(t.duration) || 0
+        if (dur > 0 && !durByName.has(key)) durByName.set(key, dur)
+        if (t.site && !siteByName.has(key)) siteByName.set(key, String(t.site))
+      }
+    }
+  } catch { /* 没有下载记录时忽略 */ }
   const files = scan.files.map((f) => {
     const media = detectMedia(f.rawName)
     const tags = tagsForFile(store, f.path)
+    const entry = store[path.resolve(f.path)]
     const taggable = !!media
     return {
       name: displayName(f.rel, f.rawName),
@@ -76,6 +94,8 @@ export function listFiles(root, paths) {
       mtime: f.mtime,
       type: mediaType(f.rawName),
       tags,
+      site: (entry && entry.site) || siteByName.get(path.basename(f.path).toLowerCase()) || (media ? media.site : '') || '',
+      duration: durByName.get(path.basename(f.path).toLowerCase()) || 0,
       taggable,
       tagged: tags.length > 0,
     }

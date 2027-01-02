@@ -999,7 +999,8 @@ var __dshDreamCatcherClient = (() => {
             title: v.title || v.id,
             uploader: v.subAuthor || sub.author || sub.name || "",
             duration: Number(v.duration) || 0,
-            thumbnail: v.thumb || ""
+            thumbnail: v.thumb || "",
+            subKey: sub.key
           });
           ok++;
         } catch (e) {
@@ -1029,7 +1030,8 @@ var __dshDreamCatcherClient = (() => {
             sub.autoDownload ? h4(Tag, { tone: "ok" }, "自动下载") : null,
             sub.latestOnly ? h4(Tag, null, "仅拉最新") : null,
             sub.filter && sub.filter !== "all" ? h4(Tag, null, FILTER_TEXT[sub.filter] || sub.filter) : null,
-            cloudCfg ? h4(Tag, { tone: "brand" }, "云同步") : null
+            cloudCfg ? h4(Tag, { tone: "brand" }, "云同步") : null,
+            sub.fixedTags && sub.fixedTags.length ? h4(Tag, null, `固定标签 ${sub.fixedTags.length}`) : null
           ),
           h4(
             "div",
@@ -1048,6 +1050,12 @@ var __dshDreamCatcherClient = (() => {
           ) : null,
           sub.author && sub.author !== sub.name ? h4("div", { className: "dc-hint" }, sub.author) : null
         ),
+        sub.fixedTags && sub.fixedTags.length ? h4(
+          "div",
+          { className: "dc-row", style: { gap: 4, flexWrap: "wrap", marginTop: 2 } },
+          h4("span", { className: "dc-hint" }, "固定标签"),
+          sub.fixedTags.map((t, i) => h4(Tag, { key: `${t}-${i}`, title: String(t) }, String(t)))
+        ) : null,
         h4(
           "div",
           { className: "dc-row", style: { gap: 6, flexShrink: 0 } },
@@ -1513,7 +1521,9 @@ var __dshDreamCatcherClient = (() => {
         type,
         tags: Array.isArray(f.tags) ? f.tags : [],
         taggable: f.taggable !== false,
-        tagged: !!f.tagged
+        tagged: !!f.tagged,
+        site: f.site ? String(f.site) : "",
+        duration: Number(f.duration) || 0
       };
     });
   }
@@ -1539,12 +1549,19 @@ var __dshDreamCatcherClient = (() => {
       return false;
     }
   }
-  function FileRow({ f, copying, onCopy, onRemove }) {
+  function FileRow({ f, copying, onCopy, onRemove, checked, onToggle }) {
     const [showAll, setShowAll] = React6.useState(false);
     const shown = showAll ? f.tags : f.tags.slice(0, 8);
     return h6(
       "div",
       { className: "dc-item", style: { alignItems: "flex-start" } },
+      h6("input", {
+        type: "checkbox",
+        checked: !!checked,
+        "aria-label": "选择该文件",
+        style: { marginTop: 3, flexShrink: 0, cursor: "pointer" },
+        onChange: () => onToggle(f.key)
+      }),
       h6(Tag, { tone: f.type === "audio" ? "brand" : null }, f.type === "audio" ? "音频" : "视频"),
       h6(
         "div",
@@ -1770,6 +1787,160 @@ var __dshDreamCatcherClient = (() => {
       )
     );
   }
+  function BatchTagDialog({ picked, existingTags, notify, onClose, onChanged }) {
+    const [addList, setAddList] = React6.useState([]);
+    const [remList, setRemList] = React6.useState([]);
+    const [input, setInput] = React6.useState("");
+    const [busy, setBusy] = React6.useState(false);
+    const [err, setErr] = React6.useState("");
+    const keyOf = (s) => String(s).toLowerCase();
+    const cycle = (name) => {
+      const inAdd = addList.some((t) => keyOf(t) === keyOf(name));
+      const inRem = remList.some((t) => keyOf(t) === keyOf(name));
+      if (!inAdd && !inRem) {
+        setAddList([...addList, name]);
+        return;
+      }
+      if (inAdd) {
+        setAddList(addList.filter((t) => keyOf(t) !== keyOf(name)));
+        setRemList([...remList, name]);
+        return;
+      }
+      setRemList(remList.filter((t) => keyOf(t) !== keyOf(name)));
+    };
+    const addTyped = (raw) => {
+      const parts = String(raw || "").split(/[,，、\n]/).map((s) => s.trim()).filter(Boolean);
+      if (!parts.length) return;
+      const nextAdd = addList.slice();
+      let nextRem = remList.slice();
+      for (const p of parts) {
+        const name = p.slice(0, 40);
+        if (!name) continue;
+        const k = keyOf(name);
+        nextRem = nextRem.filter((t) => keyOf(t) !== k);
+        if (!nextAdd.some((t) => keyOf(t) === k) && nextAdd.length < 20) nextAdd.push(name);
+      }
+      setAddList(nextAdd);
+      setRemList(nextRem);
+      setInput("");
+    };
+    const apply2 = async () => {
+      if (busy) return;
+      if (!addList.length && !remList.length) {
+        setErr("请先选择或输入要添加 / 移除的标签");
+        return;
+      }
+      setBusy(true);
+      setErr("");
+      const paths = picked.map((f) => f.path).filter(Boolean);
+      try {
+        let changed = 0;
+        if (addList.length) {
+          const res = await rpc("tags:apply", { op: { type: "attachTags", paths, tags: addList } });
+          changed += res && res.affectedFiles || 0;
+        }
+        if (remList.length) {
+          const res = await rpc("tags:apply", { op: { type: "detachTags", paths, tags: remList } });
+          changed += res && res.affectedFiles || 0;
+        }
+        notify(changed ? `批量打标完成：更新 ${changed} 处文件标签` : "没有需要变更的标签");
+        await onChanged();
+        onClose();
+      } catch (e) {
+        const m = errText(e);
+        setErr(m);
+        notify(m, "error");
+      } finally {
+        setBusy(false);
+      }
+    };
+    return h6(
+      Modal,
+      {
+        title: `批量打标（${picked.length} 个文件）`,
+        onClose,
+        width: 640,
+        footer: h6(
+          React6.Fragment,
+          null,
+          h6(Btn, { onClick: onClose, disabled: busy }, "取消"),
+          h6(
+            Btn,
+            { variant: "primary", onClick: apply2, disabled: busy || !addList.length && !remList.length },
+            busy ? h6(Spinner, { label: "应用中" }) : "应用到所选文件"
+          )
+        )
+      },
+      h6(
+        "div",
+        { className: "dc-col", style: { gap: 10 } },
+        h6("div", { className: "dc-hint" }, `已选 ${picked.length} 个文件。可以给它们同时添加多个标签，或移除指定标签。`),
+        err ? h6(Notice, { tone: "error" }, err) : null,
+        h6(
+          "div",
+          { className: "dc-col", style: { gap: 4 } },
+          h6("div", { className: "dc-h3" }, "现有标签"),
+          existingTags.length ? h6(
+            "div",
+            { className: "dc-row", style: { gap: 4, flexWrap: "wrap" } },
+            existingTags.map((t) => {
+              const inAdd = addList.some((x) => keyOf(x) === keyOf(t));
+              const inRem = remList.some((x) => keyOf(x) === keyOf(t));
+              return h6("button", {
+                key: t,
+                type: "button",
+                className: "dc-tag",
+                title: "点击切换：待添加 → 待移除 → 取消",
+                style: { cursor: "pointer", textDecoration: inRem ? "line-through" : "none", opacity: inRem ? 0.7 : 1, borderColor: inAdd ? "var(--dc-brand)" : void 0 },
+                onClick: () => cycle(t)
+              }, (inAdd ? "+ " : inRem ? "− " : "") + t);
+            })
+          ) : h6("span", { className: "dc-hint" }, "当前文件还没有自动标签，可在下方输入新标签。")
+        ),
+        h6(
+          "div",
+          { className: "dc-col", style: { gap: 4 } },
+          h6("div", { className: "dc-h3" }, "新标签"),
+          h6(
+            "div",
+            { className: "dc-row", style: { gap: 6 } },
+            h6("input", {
+              className: "dc-input",
+              style: { flex: "1 1 auto" },
+              value: input,
+              maxLength: 200,
+              placeholder: "输入标签名，回车或逗号分隔添加",
+              onChange: (e) => setInput(e.target.value),
+              onKeyDown: (e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addTyped(input);
+                }
+              }
+            }),
+            h6(Btn, { size: "sm", onClick: () => addTyped(input), disabled: !input.trim() }, "加入待添加")
+          )
+        ),
+        h6(
+          "div",
+          { className: "dc-col", style: { gap: 4 } },
+          h6("div", { className: "dc-h3" }, "将执行的操作"),
+          addList.length ? h6(
+            "div",
+            { className: "dc-row", style: { gap: 4, flexWrap: "wrap" } },
+            h6("span", { className: "dc-hint" }, "添加"),
+            addList.map((t, i) => h6(Tag, { key: `a-${t}-${i}`, tone: "ok", title: String(t) }, String(t)))
+          ) : h6("span", { className: "dc-hint" }, "不添加标签"),
+          remList.length ? h6(
+            "div",
+            { className: "dc-row", style: { gap: 4, flexWrap: "wrap" } },
+            h6("span", { className: "dc-hint" }, "移除"),
+            remList.map((t, i) => h6(Tag, { key: `r-${t}-${i}`, title: String(t) }, String(t)))
+          ) : h6("span", { className: "dc-hint" }, "不移除标签")
+        )
+      )
+    );
+  }
   function FilesPage({ notify, filesTick }) {
     const [filter, setFilter] = React6.useState("all");
     const [data, setData] = React6.useState(null);
@@ -1780,6 +1951,12 @@ var __dshDreamCatcherClient = (() => {
     const [deleting, setDeleting] = React6.useState(false);
     const [showCloud, setShowCloud] = React6.useState(false);
     const [showTagTool, setShowTagTool] = React6.useState(false);
+    const [sel, setSel] = React6.useState(() => /* @__PURE__ */ new Set());
+    const [batchOpen, setBatchOpen] = React6.useState(false);
+    const [tagInc, setTagInc] = React6.useState([]);
+    const [tagExc, setTagExc] = React6.useState([]);
+    const [siteFilter, setSiteFilter] = React6.useState("all");
+    const [durFilter, setDurFilter] = React6.useState("all");
     const dataRef = React6.useRef(null);
     dataRef.current = data;
     const load = React6.useCallback(async (silent) => {
@@ -1798,6 +1975,19 @@ var __dshDreamCatcherClient = (() => {
     React6.useEffect(() => {
       load();
     }, [load]);
+    React6.useEffect(() => {
+      if (!data) return;
+      const keys = new Set((data.files || []).map((f) => f.key));
+      setSel((prev) => {
+        let changed = false;
+        const next = /* @__PURE__ */ new Set();
+        for (const k of prev) {
+          if (keys.has(k)) next.add(k);
+          else changed = true;
+        }
+        return changed ? next : prev;
+      });
+    }, [data]);
     const lastTick = React6.useRef(filesTick);
     React6.useEffect(() => {
       if (lastTick.current === filesTick) return;
@@ -1852,9 +2042,65 @@ var __dshDreamCatcherClient = (() => {
       }
     };
     const files = data ? data.files : [];
-    const shown = files.filter((f) => filter === "all" || f.type === filter);
+    const tagKey = (s) => String(s).toLowerCase();
+    const allTags = React6.useMemo(() => {
+      const map = /* @__PURE__ */ new Map();
+      for (const f of files) {
+        for (const t of f.tags || []) {
+          const k = tagKey(t);
+          if (!map.has(k)) map.set(k, String(t));
+        }
+      }
+      return [...map.values()].sort((a, b) => a.localeCompare(b));
+    }, [files]);
+    const activeFilters = (tagInc.length ? 1 : 0) + (tagExc.length ? 1 : 0) + (siteFilter !== "all" ? 1 : 0) + (durFilter !== "all" ? 1 : 0);
+    const shown = files.filter((f) => {
+      if (filter !== "all" && f.type !== filter) return false;
+      const keys = (f.tags || []).map(tagKey);
+      if (tagInc.length && !tagInc.some((t) => keys.includes(tagKey(t)))) return false;
+      if (tagExc.length && tagExc.some((t) => keys.includes(tagKey(t)))) return false;
+      if (siteFilter !== "all" && f.site !== siteFilter) return false;
+      if (durFilter !== "all") {
+        const d = Number(f.duration) || 0;
+        if (!d) return false;
+        if (durFilter === "lt10" && !(d < 600)) return false;
+        if (durFilter === "10to30" && !(d >= 600 && d < 1800)) return false;
+        if (durFilter === "30to60" && !(d >= 1800 && d < 3600)) return false;
+        if (durFilter === "gt60" && !(d >= 3600)) return false;
+      }
+      return true;
+    });
     const totalSize = files.reduce((a, f) => a + f.size, 0);
     const root = data && data.root ? data.root : "";
+    const shownKeys = shown.map((f) => f.key);
+    const selectedFiles = files.filter((f) => sel.has(f.key));
+    const toggleSel = (key) => {
+      setSel((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    };
+    const selectAllShown = () => setSel(new Set(shownKeys));
+    const clearSel = () => setSel(/* @__PURE__ */ new Set());
+    const toggleTagFilter = (name) => {
+      const k = tagKey(name);
+      if (tagInc.some((t) => tagKey(t) === k)) {
+        setTagInc(tagInc.filter((t) => tagKey(t) !== k));
+        setTagExc([...tagExc, name]);
+      } else if (tagExc.some((t) => tagKey(t) === k)) {
+        setTagExc(tagExc.filter((t) => tagKey(t) !== k));
+      } else {
+        setTagInc([...tagInc, name]);
+      }
+    };
+    const clearFilters = () => {
+      setTagInc([]);
+      setTagExc([]);
+      setSiteFilter("all");
+      setDurFilter("all");
+    };
     return h6(
       "div",
       { className: "dc-col", style: { gap: 10 } },
@@ -1900,6 +2146,71 @@ var __dshDreamCatcherClient = (() => {
           h6("span", { className: "dc-grow" }),
           h6("span", { className: "dc-hint" }, "按修改时间从新到旧")
         ),
+        // —— P2：内存过滤条（不持久化） ——
+        h6(
+          "div",
+          { className: "dc-col", style: { gap: 6, marginTop: 10, padding: "8px 10px", border: "1px solid var(--dc-border-soft)", borderRadius: 8 } },
+          h6(
+            "div",
+            { className: "dc-row", style: { gap: 6, flexWrap: "wrap", alignItems: "center" } },
+            h6("span", { className: "dc-hint", style: { flexShrink: 0 } }, "标签筛选"),
+            allTags.length ? allTags.map((t) => {
+              const inc = tagInc.some((x) => tagKey(x) === tagKey(t));
+              const exc = tagExc.some((x) => tagKey(x) === tagKey(t));
+              return h6("button", {
+                key: t,
+                type: "button",
+                className: "dc-tag",
+                title: "点击循环切换：包含 → 不含 → 取消",
+                style: { cursor: "pointer", textDecoration: exc ? "line-through" : "none", opacity: exc ? 0.75 : 1, borderColor: inc ? "var(--dc-brand)" : void 0, fontWeight: inc || exc ? 600 : 400 },
+                onClick: () => toggleTagFilter(t)
+              }, (inc ? "+ " : exc ? "− " : "") + t);
+            }) : h6("span", { className: "dc-hint" }, "暂无自动标签"),
+            h6("span", { className: "dc-grow" }),
+            activeFilters ? h6(Btn, { size: "sm", onClick: clearFilters }, `清除筛选（${activeFilters}）`) : null
+          ),
+          h6(
+            "div",
+            { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center" } },
+            h6("span", { className: "dc-hint", style: { flexShrink: 0 } }, "站点"),
+            h6(Select, {
+              value: siteFilter,
+              style: { width: 140 },
+              onChange: (v) => setSiteFilter(v || "all"),
+              options: [
+                { value: "all", label: "全部站点" },
+                { value: "bilibili", label: "哔哩哔哩" },
+                { value: "youtube", label: "YouTube" },
+                { value: "hanime", label: "Hanime" },
+                { value: "other", label: "其他 / 未知" }
+              ]
+            }),
+            h6("span", { className: "dc-hint", style: { flexShrink: 0 } }, "时长"),
+            h6(Select, {
+              value: durFilter,
+              style: { width: 150 },
+              onChange: (v) => setDurFilter(v || "all"),
+              options: [
+                { value: "all", label: "不限时长" },
+                { value: "lt10", label: "10 分钟以内" },
+                { value: "10to30", label: "10–30 分钟" },
+                { value: "30to60", label: "30–60 分钟" },
+                { value: "gt60", label: "60 分钟以上" }
+              ]
+            }),
+            h6("span", { className: "dc-hint" }, "标签与站点、时长组合生效；时长来自下载记录，无记录的文件在按时长筛选时不显示。")
+          ),
+          activeFilters ? h6("div", { className: "dc-hint" }, `已启用 ${activeFilters} 组筛选，当前显示 ${shown.length} / ${files.length} 个文件（仅本次会话有效，不保存）`) : null
+        ),
+        h6(
+          "div",
+          { className: "dc-row", style: { marginTop: 10, gap: 8, flexWrap: "wrap", alignItems: "center" } },
+          h6(Btn, { size: "sm", onClick: selectAllShown, disabled: !shown.length || loading }, "全选当前"),
+          h6(Btn, { size: "sm", onClick: clearSel, disabled: !sel.size }, "清空选择"),
+          h6("span", { className: "dc-hint" }, `已选 ${selectedFiles.length} 个`),
+          h6("span", { className: "dc-grow" }),
+          h6(Btn, { size: "sm", variant: "primary", onClick: () => setBatchOpen(true), disabled: !selectedFiles.length || loading }, `批量打标（${selectedFiles.length}）`)
+        ),
         h6(
           "div",
           { className: "dc-hint", style: { marginTop: 8 } },
@@ -1908,7 +2219,7 @@ var __dshDreamCatcherClient = (() => {
         loading && !data ? h6("div", { className: "dc-empty" }, h6(Spinner, { label: "正在扫描下载目录…" })) : shown.length ? h6(
           "div",
           { className: "dc-col", style: { gap: 0, marginTop: 10 } },
-          shown.map((f) => h6(FileRow, { key: f.key, f, copying, onCopy: copy, onRemove: setRemoving }))
+          shown.map((f) => h6(FileRow, { key: f.key, f, copying, onCopy: copy, onRemove: setRemoving, checked: sel.has(f.key), onToggle: toggleSel }))
         ) : h6(Empty, null, files.length ? "当前筛选下没有文件" : "下载目录中还没有媒体文件。在「资源获取」中下载的视频会出现在这里。")
       ),
       removing ? h6(Modal, {
@@ -1931,6 +2242,7 @@ var __dshDreamCatcherClient = (() => {
         h6("div", { className: "dc-hint" }, "文件会被移动到系统回收站，可稍后恢复。")
       )) : null,
       showTagTool ? h6(AutoTagDialog, { files, notify, onClose: () => setShowTagTool(false), onChanged: () => load(true) }) : null,
+      batchOpen ? h6(BatchTagDialog, { picked: selectedFiles, existingTags: allTags, notify, onClose: () => setBatchOpen(false), onChanged: () => load(true) }) : null,
       showCloud ? h6(CloudVideoDialog, { notify, onClose: () => setShowCloud(false) }) : null
     );
   }
@@ -3744,6 +4056,8 @@ var __dshDreamCatcherClient = (() => {
     const [latestOnly, setLatestOnly] = React8.useState(!!sub.latestOnly);
     const [autoDownload, setAutoDownload] = React8.useState(!!sub.autoDownload);
     const [busy, setBusy] = React8.useState(false);
+    const [fixedTags, setFixedTags] = React8.useState(Array.isArray(sub.fixedTags) ? sub.fixedTags.slice() : []);
+    const [fixInput, setFixInput] = React8.useState("");
     const [cloudOn, setCloudOn] = React8.useState(!!(sub.cloud && sub.cloud.provider === "ugreen"));
     const [dest, setDest] = React8.useState(sub.cloud && sub.cloud.dest || "");
     const [autoUpload, setAutoUpload] = React8.useState(!!(sub.cloud && sub.cloud.autoUpload));
@@ -3765,6 +4079,17 @@ var __dshDreamCatcherClient = (() => {
         alive = false;
       };
     }, []);
+    const addFixed = (raw) => {
+      const parts = String(raw || "").split(/[,，、\n]/).map((s) => s.trim()).filter(Boolean);
+      if (!parts.length) return;
+      const next = fixedTags.slice();
+      for (const p of parts) {
+        const name2 = p.slice(0, 40);
+        if (name2 && !next.some((t) => t.toLowerCase() === name2.toLowerCase()) && next.length < 20) next.push(name2);
+      }
+      setFixedTags(next);
+      setFixInput("");
+    };
     const save = async () => {
       if (!name.trim()) return notify("订阅名称不能为空", "error");
       if (cloudOn && !String(dest || "").trim()) return notify("请先在「云同步（绿联云）」中选择上传位置", "error");
@@ -3777,6 +4102,7 @@ var __dshDreamCatcherClient = (() => {
           filter,
           latestOnly: sub.site === "bilibili" ? latestOnly : false,
           autoDownload,
+          fixedTags,
           cloud
         });
         notify("订阅设置已保存");
@@ -3834,6 +4160,43 @@ var __dshDreamCatcherClient = (() => {
             { className: "dc-col", style: { gap: 4 } },
             h8(Checkbox, { checked: autoDownload, onChange: setAutoDownload, label: "发现新视频时自动下载" }),
             h8("span", { className: "dc-hint" }, "后台自动检测需在「设置 → 订阅下载」中开启；检测间隔也在那里设置。")
+          ),
+          h8(
+            Field,
+            { label: "固定标签", hint: "下载完成后自动附加到该订阅下载的文件上（可选，最多 20 个）" },
+            h8(
+              "div",
+              { className: "dc-col", style: { gap: 6 } },
+              fixedTags.length ? h8(
+                "div",
+                { className: "dc-row", style: { gap: 4, flexWrap: "wrap" } },
+                fixedTags.map((t, i) => h8(
+                  "span",
+                  { key: `${t}-${i}`, className: "dc-tag", title: t },
+                  t,
+                  h8("button", { type: "button", className: "dc-link", title: "移除该固定标签", onClick: () => setFixedTags(fixedTags.filter((_, j) => j !== i)) }, "×")
+                ))
+              ) : null,
+              h8(
+                "div",
+                { className: "dc-row", style: { gap: 6 } },
+                h8("input", {
+                  className: "dc-input",
+                  style: { flex: "1 1 auto" },
+                  value: fixInput,
+                  maxLength: 200,
+                  placeholder: "输入标签名，回车或逗号分隔添加",
+                  onChange: (e) => setFixInput(e.target.value),
+                  onKeyDown: (e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addFixed(fixInput);
+                    }
+                  }
+                }),
+                h8(Btn, { size: "sm", onClick: () => addFixed(fixInput), disabled: !fixInput.trim() }, "添加")
+              )
+            )
           ),
           h8(
             Field,
