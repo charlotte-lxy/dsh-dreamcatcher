@@ -14,7 +14,7 @@
 ## 提交后同步更新本机 DSH 插件
 
 - 本机 `desktop` profile 中的 `dsh-dreamcatcher` 以链接方式指向本仓库（`D:\DSH Plugins\DSH-DreamCatcher`），运行的就是本仓库文件，不再是 GitHub 上的旧副本。
-- 每次 `git commit` + `git push` 完成后，必须调用 `plugin_manager` 的 `set_plugin`（target 为 `dsh-dreamcatcher`，`enabled: true`）触发 profile 重新组合，让运行中的 DSH 重新加载刚提交的 Host 与 Client 代码。
+- 每次 `git commit` + `git push` 完成后，必须调用 `plugin_manager` 的 `set_plugin`（target 为入口 `include:dsh-dreamcatcher`，`enabled: true`）触发 profile 重新组合，让运行中的 DSH 重新加载刚提交的 Host 与 Client 代码。
 - 如发现本机插件仍是旧版本或来源不是本仓库，先用 `plugin_manager` `remove_bundle`（target 为 `dsh-dreamcatcher`），再用 `install_bundle`（target 为本仓库绝对路径 `D:\DSH Plugins\DSH-DreamCatcher`）重新安装。
 - 完成后读取 `C:\Users\ovo\.dsh\profiles\desktop\node_modules\dsh-dreamcatcher\package.json` 的版本号，确认与本仓库 `package.json` 一致，并在回复中说明本机版本。
 - 修改了界面代码时，`client.js` 构建产物已包含在提交中；本机页面刷新后加载新界面。
