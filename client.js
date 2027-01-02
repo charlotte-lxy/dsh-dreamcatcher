@@ -1988,6 +1988,102 @@ var __dshDreamCatcherClient = (() => {
     } catch {
     }
   }
+  var SORT_KEY = "dc.cloudfiles.sort.v1";
+  var DISPLAY_KEY = "dc.cloudfiles.display.v1";
+  var ADV_FILTER_KEY = "dc.cloudfiles.advfilter.v1";
+  var SORT_KEYS = ["name", "mtime", "ctime", "size", "rating"];
+  var RATING_VALUES = ["all", "none", "1", "2", "3", "4", "5"];
+  var DATE_VALUES = ["all", "today", "7d", "30d", "90d"];
+  function readCloudSort() {
+    const def = { key: "name", dir: "asc" };
+    const s = ls();
+    if (!s) return def;
+    try {
+      const raw = s.getItem(SORT_KEY);
+      if (!raw) return def;
+      const d = JSON.parse(raw);
+      if (!d || !SORT_KEYS.includes(d.key)) return def;
+      return { key: d.key, dir: d.dir === "desc" ? "desc" : "asc" };
+    } catch {
+      return def;
+    }
+  }
+  function writeCloudSort(v) {
+    const s = ls();
+    if (!s) return;
+    try {
+      s.setItem(SORT_KEY, JSON.stringify({
+        key: SORT_KEYS.includes(v && v.key) ? v.key : "name",
+        dir: v && v.dir === "desc" ? "desc" : "asc"
+      }));
+    } catch {
+    }
+  }
+  function readCloudDisplay() {
+    const def = { uploadDate: true, size: true, tags: true, rating: true };
+    const s = ls();
+    if (!s) return def;
+    try {
+      const raw = s.getItem(DISPLAY_KEY);
+      if (!raw) return def;
+      const d = JSON.parse(raw);
+      if (!d || typeof d !== "object") return def;
+      const out = { ...def };
+      for (const k of ["uploadDate", "size", "tags", "rating"]) if (typeof d[k] === "boolean") out[k] = d[k];
+      return out;
+    } catch {
+      return def;
+    }
+  }
+  function writeCloudDisplay(v) {
+    const s = ls();
+    if (!s) return;
+    try {
+      const src = v || {};
+      s.setItem(DISPLAY_KEY, JSON.stringify({
+        uploadDate: !!src.uploadDate,
+        size: !!src.size,
+        tags: !!src.tags,
+        rating: !!src.rating
+      }));
+    } catch {
+    }
+  }
+  function readCloudAdvFilter() {
+    const def = { tags: [], tagMode: "any", untagged: false, rating: "all", date: "all" };
+    const s = ls();
+    if (!s) return def;
+    try {
+      const raw = s.getItem(ADV_FILTER_KEY);
+      if (!raw) return def;
+      const d = JSON.parse(raw);
+      if (!d || typeof d !== "object") return def;
+      return {
+        tags: Array.isArray(d.tags) ? d.tags.filter((x) => typeof x === "string" && x) : [],
+        tagMode: d.tagMode === "all" ? "all" : "any",
+        untagged: !!d.untagged,
+        rating: RATING_VALUES.includes(d.rating) ? d.rating : "all",
+        date: DATE_VALUES.includes(d.date) ? d.date : "all"
+      };
+    } catch {
+      return def;
+    }
+  }
+  function writeCloudAdvFilter(v) {
+    const s = ls();
+    if (!s) return;
+    try {
+      const src = v || {};
+      s.setItem(ADV_FILTER_KEY, JSON.stringify({
+        tags: Array.isArray(src.tags) ? src.tags.filter((x) => typeof x === "string" && x) : [],
+        tagMode: src.tagMode === "all" ? "all" : "any",
+        untagged: !!src.untagged,
+        rating: RATING_VALUES.includes(src.rating) ? src.rating : "all",
+        date: DATE_VALUES.includes(src.date) ? src.date : "all"
+      }));
+    } catch {
+    }
+  }
   function readDirCache(path) {
     const s = ls();
     if (!s) return null;
@@ -2401,6 +2497,154 @@ var __dshDreamCatcherClient = (() => {
     const count = counts[1] + counts[2] + counts[3] + counts[4] + counts[5];
     return { count, avg: count ? sum / count : 0, counts };
   }
+  function fmtDay(ts) {
+    const n = Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return "";
+    return fmtTime(n < 1e12 ? n * 1e3 : n).slice(0, 10);
+  }
+  function fmtAvg(avg) {
+    const n = Math.round(Number(avg) * 10) / 10;
+    return Number.isInteger(n) ? String(n) : n.toFixed(1);
+  }
+  var SORT_OPTIONS = [
+    { key: "name", label: "名称" },
+    { key: "mtime", label: "修改日期" },
+    { key: "ctime", label: "上传日期" },
+    { key: "size", label: "文件大小" },
+    { key: "rating", label: "总评分" }
+  ];
+  var RATING_FILTER_OPTIONS = [
+    { value: "all", label: "不限" },
+    { value: "none", label: "未评分" },
+    { value: "1", label: "1 星及以上" },
+    { value: "2", label: "2 星及以上" },
+    { value: "3", label: "3 星及以上" },
+    { value: "4", label: "4 星及以上" },
+    { value: "5", label: "5 星及以上" }
+  ];
+  var DATE_FILTER_OPTIONS = [
+    { value: "all", label: "不限" },
+    { value: "today", label: "今天" },
+    { value: "7d", label: "近 7 天" },
+    { value: "30d", label: "近 30 天" },
+    { value: "90d", label: "近 90 天" }
+  ];
+  var DISPLAY_OPTIONS = [
+    { key: "uploadDate", label: "显示上传日期" },
+    { key: "size", label: "显示文件大小" },
+    { key: "tags", label: "显示标签" },
+    { key: "rating", label: "显示评分" }
+  ];
+  function TileTags({ tags }) {
+    const shown = tags.slice(0, 5);
+    const rest = tags.length - shown.length;
+    return h7(
+      "div",
+      { className: "dc-cf-tile-tags" },
+      shown.map((t) => h7(
+        "span",
+        { key: t.id, className: "dc-cf-tile-tag", title: t.name },
+        h7("i", { style: { background: t.color || "#4f8cff" } }),
+        h7("span", null, t.name)
+      )),
+      rest > 0 ? h7("span", { className: "dc-cf-tile-more" }, `+${rest}`) : null
+    );
+  }
+  function FilterPanel({ adv, tags, onChange, onClear }) {
+    const toggleTag = (id) => {
+      const nextTags = adv.tags.includes(id) ? adv.tags.filter((x) => x !== id) : [...adv.tags, id];
+      onChange({ tags: nextTags, untagged: false });
+    };
+    return h7(
+      React7.Fragment,
+      null,
+      h7(
+        "div",
+        { className: "dc-cf-pop-sec" },
+        h7("div", { className: "dc-cf-pop-title" }, "标签"),
+        tags.length ? h7("div", { className: "dc-cf-pop-chips" }, tags.map((t) => h7("button", {
+          key: t.id,
+          type: "button",
+          className: "dc-cf-pop-chip" + (adv.tags.includes(t.id) ? " is-on" : ""),
+          onClick: () => toggleTag(t.id)
+        }, h7("span", { className: "dc-cf-chip-dot", style: { background: t.color || "#4f8cff" } }), h7("span", null, t.name)))) : h7("div", { className: "dc-cf-pop-hint" }, "还没有共享标签"),
+        h7(
+          "div",
+          { className: "dc-cf-pop-row" },
+          h7("span", { className: "dc-cf-pop-label" }, "匹配"),
+          ["any", "all"].map((m) => h7("button", {
+            key: m,
+            type: "button",
+            className: "dc-cf-pop-chip" + (adv.tagMode === m ? " is-on" : ""),
+            onClick: () => onChange({ tagMode: m })
+          }, m === "any" ? "任一标签" : "全部标签"))
+        ),
+        h7(Checkbox, {
+          checked: !!adv.untagged,
+          onChange: (c) => onChange({ untagged: c, tags: c ? [] : adv.tags }),
+          label: "只看未打标签"
+        })
+      ),
+      h7(
+        "div",
+        { className: "dc-cf-pop-sec" },
+        h7("div", { className: "dc-cf-pop-title" }, "总评分"),
+        h7(Select, { value: adv.rating, onChange: (v) => onChange({ rating: v }), options: RATING_FILTER_OPTIONS }),
+        h7("div", { className: "dc-cf-pop-hint" }, "评分筛选只作用于文件（按所有设备平均分）")
+      ),
+      h7(
+        "div",
+        { className: "dc-cf-pop-sec" },
+        h7("div", { className: "dc-cf-pop-title" }, "修改日期"),
+        h7(Select, { value: adv.date, onChange: (v) => onChange({ date: v }), options: DATE_FILTER_OPTIONS })
+      ),
+      h7("button", { type: "button", className: "dc-cf-pop-clear", onClick: onClear }, "清除筛选")
+    );
+  }
+  function SortPanel({ sortCfg, onChange }) {
+    return h7(
+      React7.Fragment,
+      null,
+      h7("div", { className: "dc-cf-pop-title" }, "排序方式"),
+      h7(
+        "div",
+        { className: "dc-cf-pop-list" },
+        SORT_OPTIONS.map((o) => h7("button", {
+          key: o.key,
+          type: "button",
+          className: "dc-cf-pop-opt" + (sortCfg.key === o.key ? " is-on" : ""),
+          onClick: () => onChange({ key: o.key })
+        }, o.label, sortCfg.key === o.key ? h7("span", { className: "dc-cf-pop-opt-mark" }, sortCfg.dir === "desc" ? "↓" : "↑") : null))
+      ),
+      h7("div", { className: "dc-cf-pop-sep" }),
+      h7(
+        "div",
+        { className: "dc-cf-pop-row" },
+        h7("span", { className: "dc-cf-pop-label" }, "方向"),
+        h7(
+          "div",
+          { className: "dc-cf-seg" },
+          h7("button", { type: "button", className: sortCfg.dir === "asc" ? "is-on" : "", onClick: () => onChange({ dir: "asc" }) }, "↑ 升序"),
+          h7("button", { type: "button", className: sortCfg.dir === "desc" ? "is-on" : "", onClick: () => onChange({ dir: "desc" }) }, "↓ 降序")
+        )
+      ),
+      h7("div", { className: "dc-cf-pop-hint" }, "文件夹始终排在最前（按名称升序）。")
+    );
+  }
+  function DisplayPanel({ display, onChange }) {
+    return h7(
+      React7.Fragment,
+      null,
+      h7("div", { className: "dc-cf-pop-title" }, "在文件和文件夹条目中显示"),
+      DISPLAY_OPTIONS.map((o) => h7(Checkbox, {
+        key: o.key,
+        checked: !!display[o.key],
+        onChange: (c) => onChange({ [o.key]: c }),
+        label: o.label
+      })),
+      h7("div", { className: "dc-cf-pop-hint" }, "上传日期取 NAS 的创建时间；文件夹只显示名称和标签，评分显示所有设备的平均分。")
+    );
+  }
   function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, onRetry, notify }) {
     const kind = item.kind;
     const target = { kind, path: item.path };
@@ -2617,8 +2861,13 @@ var __dshDreamCatcherClient = (() => {
     const [selected, setSelected] = React7.useState(null);
     const [sideOpen, setSideOpen] = React7.useState(false);
     const [ft, setFt] = React7.useState(null);
+    const [sortCfg, setSortCfg] = React7.useState(() => readCloudSort());
+    const [display, setDisplay] = React7.useState(() => readCloudDisplay());
+    const [adv, setAdv] = React7.useState(() => readCloudAdvFilter());
+    const [menu, setMenu] = React7.useState("");
     const seqRef = React7.useRef(0);
     const clickTimer = React7.useRef(null);
+    const toolsRef = React7.useRef(null);
     const load = React7.useCallback(async (p) => {
       const cached = readDirCache(p);
       const seq = ++seqRef.current;
@@ -2703,14 +2952,122 @@ var __dshDreamCatcherClient = (() => {
         if (notify) notify(errText(e), "error");
       }
     }, [notify]);
+    React7.useEffect(() => {
+      if (!menu) return void 0;
+      const onDown = (e) => {
+        if (toolsRef.current && !toolsRef.current.contains(e.target)) setMenu("");
+      };
+      const onKey = (e) => {
+        if (e.key === "Escape") setMenu("");
+      };
+      document.addEventListener("mousedown", onDown);
+      document.addEventListener("keydown", onKey);
+      return () => {
+        document.removeEventListener("mousedown", onDown);
+        document.removeEventListener("keydown", onKey);
+      };
+    }, [menu]);
+    const changeSort = (patch) => {
+      const next = { ...sortCfg, ...patch };
+      setSortCfg(next);
+      writeCloudSort(next);
+    };
+    const changeDisplay = (patch) => {
+      const next = { ...display, ...patch };
+      setDisplay(next);
+      writeCloudDisplay(next);
+    };
+    const changeAdv = (patch) => {
+      const next = { ...adv, ...patch };
+      setAdv(next);
+      writeCloudAdvFilter(next);
+    };
+    const clearAdv = () => {
+      const next = { tags: [], tagMode: "any", untagged: false, rating: "all", date: "all" };
+      setAdv(next);
+      writeCloudAdvFilter(next);
+    };
     const counts = React7.useMemo(() => {
       const c = { video: 0, audio: 0, image: 0, other: 0 };
       for (const f of files) c[kindOf(f.name)] += 1;
       return c;
     }, [files]);
+    const store = ft && ft.store || null;
+    const sharedTags = React7.useMemo(() => (store && store.tags || []).filter((t) => t && !t.deletedAt), [store]);
+    const sharedAssign = React7.useMemo(() => (store && store.assignments || []).filter((a) => a && !a.deletedAt), [store]);
+    const sharedRatings = React7.useMemo(() => (store && store.ratings || []).filter((r) => r && !r.deletedAt), [store]);
+    const tagById = React7.useMemo(() => {
+      const m = {};
+      for (const t of sharedTags) m[t.id] = t;
+      return m;
+    }, [sharedTags]);
+    const tagsOf = (kind, path) => {
+      const ids = [];
+      for (const a of sharedAssign) {
+        if (a.target && a.target.kind === kind && a.target.path === path && tagById[a.tagId] && !ids.includes(a.tagId)) ids.push(a.tagId);
+      }
+      return ids.map((id) => tagById[id]);
+    };
+    const hasAdvFilter = adv.tags.length > 0 || adv.untagged || adv.rating !== "all" || adv.date !== "all";
+    const activeFilterCount = (adv.tags.length ? 1 : 0) + (adv.untagged ? 1 : 0) + (adv.rating !== "all" ? 1 : 0) + (adv.date !== "all" ? 1 : 0);
+    const ratingActive = adv.rating !== "all";
+    const dateCutoff = (() => {
+      if (adv.date === "today") {
+        const d = /* @__PURE__ */ new Date();
+        d.setHours(0, 0, 0, 0);
+        return d.getTime();
+      }
+      const days = adv.date === "7d" ? 7 : adv.date === "30d" ? 30 : adv.date === "90d" ? 90 : 0;
+      return days ? Date.now() - days * 864e5 : 0;
+    })();
+    const timeOk = (ts) => {
+      if (adv.date === "all") return true;
+      const n = Number(ts) || 0;
+      if (n <= 0) return false;
+      return (n < 1e12 ? n * 1e3 : n) >= dateCutoff;
+    };
+    const tagsOk = (tags) => {
+      if (adv.untagged) return tags.length === 0;
+      if (!adv.tags.length) return true;
+      const ids = tags.map((t) => t.id);
+      return adv.tagMode === "all" ? adv.tags.every((id) => ids.includes(id)) : adv.tags.some((id) => ids.includes(id));
+    };
+    const ratingOk = (rs) => {
+      if (adv.rating === "all") return true;
+      if (adv.rating === "none") return rs.count === 0;
+      return rs.count > 0 && rs.avg >= Number(adv.rating);
+    };
+    const nameCmp = (a, b) => String(a.name || "").localeCompare(String(b.name || ""), "zh", { numeric: true, sensitivity: "base" });
+    const dirMul = sortCfg.dir === "desc" ? -1 : 1;
+    const sortFiles = (a, b) => {
+      let r = 0;
+      if (sortCfg.key === "name") r = nameCmp(a, b);
+      else if (sortCfg.key === "size") r = (Number(a.size) || 0) - (Number(b.size) || 0);
+      else if (sortCfg.key === "mtime") r = (Number(a.mtime) || 0) - (Number(b.mtime) || 0);
+      else if (sortCfg.key === "ctime") r = (Number(a.ctime) || 0) - (Number(b.ctime) || 0);
+      else if (sortCfg.key === "rating") {
+        const ha = a._rating.count > 0;
+        const hb = b._rating.count > 0;
+        if (ha !== hb) return ha ? -1 : 1;
+        if (!ha) return nameCmp(a, b);
+        r = a._rating.avg - b._rating.avg;
+        if (r === 0) r = nameCmp(a, b);
+        return r * dirMul;
+      }
+      if (r === 0) r = nameCmp(a, b);
+      return r * dirMul;
+    };
     const q = kw.trim().toLowerCase();
-    const shownDirs = dirs.filter((d) => !q || String(d.name || "").toLowerCase().includes(q));
-    const shownFiles = files.filter((f) => (filter === "all" || kindOf(f.name) === filter) && (!q || String(f.name || "").toLowerCase().includes(q)));
+    const decoratedDirs = dirs.map((d) => {
+      const path = d.path || joinSeg(cur, d.name);
+      return { ...d, path, kind: "directory", _tags: tagsOf("directory", path) };
+    });
+    const shownDirs = decoratedDirs.filter((d) => (!q || String(d.name || "").toLowerCase().includes(q)) && tagsOk(d._tags) && timeOk(d.mtime) && !ratingActive).sort((a, b) => nameCmp(a, b));
+    const decoratedFiles = files.map((f) => {
+      const path = f.path || joinSeg(cur, f.name);
+      return { ...f, path, kind: kindOf(f.name), _tags: tagsOf("file", path), _rating: ratingSummary(sharedRatings, { kind: "file", path }) };
+    });
+    const shownFiles = decoratedFiles.filter((f) => (filter === "all" || f.kind === filter) && (!q || String(f.name || "").toLowerCase().includes(q)) && tagsOk(f._tags) && ratingOk(f._rating) && timeOk(f.mtime)).sort(sortFiles);
     const crumbs = crumbsOf(cur);
     const openDir = (p) => {
       if (!p) return;
@@ -2820,15 +3177,40 @@ var __dshDreamCatcherClient = (() => {
                 ]
               }),
               h7("span", { className: "dc-grow" }),
-              h7("span", { className: "dc-hint" }, "单击选中并在右侧查看详情 · 双击打开")
+              h7(
+                "div",
+                { className: "dc-cf-tools", ref: toolsRef },
+                h7("button", {
+                  type: "button",
+                  className: "dc-cf-tool" + (menu === "filter" ? " is-open" : ""),
+                  "aria-expanded": menu === "filter",
+                  onClick: () => setMenu(menu === "filter" ? "" : "filter")
+                }, "筛选", activeFilterCount ? h7("span", { className: "dc-cf-tool-badge" }, activeFilterCount) : null),
+                h7("button", {
+                  type: "button",
+                  className: "dc-cf-tool" + (menu === "sort" ? " is-open" : ""),
+                  "aria-expanded": menu === "sort",
+                  onClick: () => setMenu(menu === "sort" ? "" : "sort")
+                }, "排序"),
+                h7("button", {
+                  type: "button",
+                  className: "dc-cf-tool" + (menu === "display" ? " is-open" : ""),
+                  "aria-expanded": menu === "display",
+                  onClick: () => setMenu(menu === "display" ? "" : "display")
+                }, "显示设置"),
+                menu === "filter" ? h7("div", { className: "dc-cf-pop" }, h7(FilterPanel, { adv, tags: sharedTags, onChange: changeAdv, onClear: clearAdv })) : null,
+                menu === "sort" ? h7("div", { className: "dc-cf-pop dc-cf-pop-sort" }, h7(SortPanel, { sortCfg, onChange: changeSort })) : null,
+                menu === "display" ? h7("div", { className: "dc-cf-pop dc-cf-pop-display" }, h7(DisplayPanel, { display, onChange: changeDisplay })) : null
+              )
             ),
             err ? h7("div", { style: { marginTop: 10 } }, h7(Notice, { tone: "error" }, err)) : null,
             loading ? h7("div", { className: "dc-empty" }, h7(Spinner, { label: "正在读取绿联云目录…" })) : shownDirs.length || shownFiles.length ? h7(
               "div",
               { className: "dc-cf-grid" },
               shownDirs.map((d) => {
-                const dp = d.path || joinSeg(cur, d.name);
+                const dp = d.path;
                 const sel = !!selected && selected.kind === "directory" && selected.path === dp;
+                const dtags = display.tags ? d._tags : [];
                 return h7(
                   "button",
                   {
@@ -2841,13 +3223,17 @@ var __dshDreamCatcherClient = (() => {
                   },
                   h7("div", { className: "dc-cf-thumb-wrap" }, h7("div", { className: "dc-cf-thumb dc-cf-thumb-icon dc-cf-folder-icon" }, "📁")),
                   h7("div", { className: "dc-cf-tile-name" }, d.name || "未命名"),
-                  h7("div", { className: "dc-cf-tile-sub" }, h7("span", null, "文件夹"))
+                  h7("div", { className: "dc-cf-tile-sub" }, h7("span", null, "文件夹")),
+                  dtags.length ? h7(TileTags, { tags: dtags }) : null
                 );
               }),
               shownFiles.map((f) => {
-                const kind = kindOf(f.name);
-                const fp = f.path || joinSeg(cur, f.name);
+                const kind = f.kind;
+                const fp = f.path;
                 const sel = !!selected && selected.kind === "file" && selected.path === fp;
+                const ftags = display.tags ? f._tags : [];
+                const rs = f._rating;
+                const showRating = display.rating && rs.count > 0;
                 return h7(
                   "button",
                   {
@@ -2864,12 +3250,14 @@ var __dshDreamCatcherClient = (() => {
                     "div",
                     { className: "dc-cf-tile-sub" },
                     h7("span", null, KIND_LABEL[kind]),
-                    h7("span", null, fmtSize(f.size)),
-                    f.mtime ? h7("span", null, fmtStamp(f.mtime)) : null
-                  )
+                    display.size ? h7("span", null, fmtSize(f.size)) : null,
+                    display.uploadDate && f.ctime ? h7("span", { title: "上传日期（创建时间）" }, fmtDay(f.ctime)) : null,
+                    showRating ? h7("span", { className: "dc-cf-tile-rating", title: `总评分 ${fmtAvg(rs.avg)}（${rs.count} 个评分）` }, "★ ", fmtAvg(rs.avg)) : null
+                  ),
+                  ftags.length ? h7(TileTags, { tags: ftags }) : null
                 );
               })
-            ) : h7(Empty, null, q || filter !== "all" ? "没有匹配的文件或文件夹" : "此目录下没有子文件夹或文件"),
+            ) : h7(Empty, null, q || filter !== "all" || hasAdvFilter ? "没有匹配的文件或文件夹" : "此目录下没有子文件夹或文件"),
             err && !loading ? h7("div", { className: "dc-row", style: { marginTop: 10 } }, h7(Btn, { onClick: () => load(cur) }, "重试读取")) : null
           ),
           h7(Notice, null, "浏览绿联云上的文件夹与文件：图片、视频会显示缩略图；单击文件或文件夹会在右侧展开详情（文件信息、标签、评分），双击文件即可在线查看（视频、音频、图片），双击文件夹进入。目录结构和视频缩略图会缓存在本机浏览器里，再次打开时先显示本地缓存并在后台核对最新内容。请先在「设置 → 账号」中登录绿联云。")
@@ -5086,7 +5474,7 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-cf-star:disabled{cursor:default;opacity:.6}
 .dc-cf-myrating{font-size:12px;color:var(--dc-sub)}
 .dc-cf-side-err{font-size:12px;color:#ef4444;word-break:break-all}
-.dc-cf-side-sync{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dc-cf-side-sync{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.dc-cf-tools{position:relative;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.dc-cf-tool{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--dc-border-soft);background:transparent;cursor:pointer;color:var(--dc-text);border-radius:6px;padding:4px 10px;font:inherit;font-size:12px;line-height:1.4}.dc-cf-tool:hover{background:var(--dc-hover);border-color:var(--dc-border)}.dc-cf-tool.is-open{border-color:var(--dc-brand);color:var(--dc-brand)}.dc-cf-tool-badge{display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:15px;padding:0 4px;border-radius:99px;background:var(--dc-brand);color:#fff;font-size:10px;font-weight:700;line-height:1}.dc-cf-pop{position:absolute;top:calc(100% + 6px);right:0;z-index:30;min-width:250px;max-width:min(340px,calc(100vw - 32px));max-height:70vh;overflow:auto;border:1px solid var(--dc-border);border-radius:10px;background:var(--dc-bg);box-shadow:0 12px 32px rgba(0,0,0,.28);padding:12px;display:flex;flex-direction:column;gap:10px;text-align:left}.dc-cf-pop-sec{display:flex;flex-direction:column;gap:6px}.dc-cf-pop-title{font-size:11.5px;font-weight:700;letter-spacing:.03em;color:var(--dc-sub)}.dc-cf-pop-list{display:flex;flex-direction:column;gap:2px}.dc-cf-pop-chips{display:flex;flex-wrap:wrap;gap:6px;max-height:160px;overflow:auto}.dc-cf-pop-chip{display:inline-flex;align-items:center;gap:5px;max-width:200px;border:1px solid var(--dc-border-soft);background:transparent;cursor:pointer;color:var(--dc-text);border-radius:99px;padding:2px 9px;font:inherit;font-size:12px;line-height:1.6}.dc-cf-pop-chip:hover{background:var(--dc-hover)}.dc-cf-pop-chip.is-on{border-color:var(--dc-brand);background:var(--dc-brand);color:#fff}.dc-cf-pop-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.dc-cf-pop-label{font-size:12px;color:var(--dc-sub)}.dc-cf-pop-opt{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;border:0;background:transparent;cursor:pointer;color:var(--dc-text);border-radius:6px;padding:5px 8px;font:inherit;font-size:12.5px;text-align:left}.dc-cf-pop-opt:hover{background:var(--dc-hover)}.dc-cf-pop-opt.is-on{background:var(--dc-hover);color:var(--dc-brand);font-weight:600}.dc-cf-pop-opt-mark{font-size:11px;opacity:.8}.dc-cf-pop-sep{height:1px;background:var(--dc-border-soft);margin:2px 0}.dc-cf-seg{display:inline-flex;border:1px solid var(--dc-border-soft);border-radius:6px;overflow:hidden}.dc-cf-seg button{border:0;background:transparent;cursor:pointer;color:var(--dc-text);font:inherit;font-size:12px;padding:3px 10px;line-height:1.5}.dc-cf-seg button.is-on{background:var(--dc-brand);color:#fff}.dc-cf-pop-clear{border:0;background:transparent;color:var(--dc-brand);cursor:pointer;font:inherit;font-size:12px;text-align:left;padding:2px 0;align-self:flex-start}.dc-cf-pop-hint{font-size:11.5px;color:var(--dc-sub);line-height:1.5}.dc-cf-tile-tags{display:flex;flex-wrap:wrap;gap:4px;min-width:0}.dc-cf-tile-tag{display:inline-flex;align-items:center;gap:3px;max-width:100%;font-size:10.5px;line-height:1.7;padding:0 6px;border-radius:99px;background:var(--dc-fill);color:var(--dc-text)}.dc-cf-tile-tag i{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}.dc-cf-tile-tag span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dc-cf-tile-more{font-size:10.5px;line-height:1.7;color:var(--dc-sub)}.dc-cf-tile-rating{display:inline-flex;align-items:center;gap:2px;color:#f5a623;font-variant-numeric:tabular-nums}
 @media (max-width:760px){.dc-cf-layout{flex-direction:column;gap:12px;margin-right:0;min-height:0}.dc-cf-main{flex:none;width:100%}.dc-cf-side{flex:none;width:100%;position:static;max-height:none;border-left:0;border-top:1px solid var(--dc-border);padding:12px 0 0;align-self:auto}}
 `;
 

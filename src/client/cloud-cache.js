@@ -40,6 +40,97 @@ export function writeCloudFilter(f) {
   try { s.setItem(FILTER_KEY, String(f || 'all')) } catch { /* ignore */ }
 }
 
+const SORT_KEY = 'dc.cloudfiles.sort.v1'
+const DISPLAY_KEY = 'dc.cloudfiles.display.v1'
+const ADV_FILTER_KEY = 'dc.cloudfiles.advfilter.v1'
+const SORT_KEYS = ['name', 'mtime', 'ctime', 'size', 'rating']
+const RATING_VALUES = ['all', 'none', '1', '2', '3', '4', '5']
+const DATE_VALUES = ['all', 'today', '7d', '30d', '90d']
+
+export function readCloudSort() {
+  const def = { key: 'name', dir: 'asc' }
+  const s = ls()
+  if (!s) return def
+  try {
+    const raw = s.getItem(SORT_KEY)
+    if (!raw) return def
+    const d = JSON.parse(raw)
+    if (!d || !SORT_KEYS.includes(d.key)) return def
+    return { key: d.key, dir: d.dir === 'desc' ? 'desc' : 'asc' }
+  } catch { return def }
+}
+
+export function writeCloudSort(v) {
+  const s = ls()
+  if (!s) return
+  try {
+    s.setItem(SORT_KEY, JSON.stringify({
+      key: SORT_KEYS.includes(v && v.key) ? v.key : 'name',
+      dir: v && v.dir === 'desc' ? 'desc' : 'asc',
+    }))
+  } catch { /* ignore */ }
+}
+
+export function readCloudDisplay() {
+  const def = { uploadDate: true, size: true, tags: true, rating: true }
+  const s = ls()
+  if (!s) return def
+  try {
+    const raw = s.getItem(DISPLAY_KEY)
+    if (!raw) return def
+    const d = JSON.parse(raw)
+    if (!d || typeof d !== 'object') return def
+    const out = { ...def }
+    for (const k of ['uploadDate', 'size', 'tags', 'rating']) if (typeof d[k] === 'boolean') out[k] = d[k]
+    return out
+  } catch { return def }
+}
+
+export function writeCloudDisplay(v) {
+  const s = ls()
+  if (!s) return
+  try {
+    const src = v || {}
+    s.setItem(DISPLAY_KEY, JSON.stringify({
+      uploadDate: !!src.uploadDate, size: !!src.size, tags: !!src.tags, rating: !!src.rating,
+    }))
+  } catch { /* ignore */ }
+}
+
+export function readCloudAdvFilter() {
+  const def = { tags: [], tagMode: 'any', untagged: false, rating: 'all', date: 'all' }
+  const s = ls()
+  if (!s) return def
+  try {
+    const raw = s.getItem(ADV_FILTER_KEY)
+    if (!raw) return def
+    const d = JSON.parse(raw)
+    if (!d || typeof d !== 'object') return def
+    return {
+      tags: Array.isArray(d.tags) ? d.tags.filter((x) => typeof x === 'string' && x) : [],
+      tagMode: d.tagMode === 'all' ? 'all' : 'any',
+      untagged: !!d.untagged,
+      rating: RATING_VALUES.includes(d.rating) ? d.rating : 'all',
+      date: DATE_VALUES.includes(d.date) ? d.date : 'all',
+    }
+  } catch { return def }
+}
+
+export function writeCloudAdvFilter(v) {
+  const s = ls()
+  if (!s) return
+  try {
+    const src = v || {}
+    s.setItem(ADV_FILTER_KEY, JSON.stringify({
+      tags: Array.isArray(src.tags) ? src.tags.filter((x) => typeof x === 'string' && x) : [],
+      tagMode: src.tagMode === 'all' ? 'all' : 'any',
+      untagged: !!src.untagged,
+      rating: RATING_VALUES.includes(src.rating) ? src.rating : 'all',
+      date: DATE_VALUES.includes(src.date) ? src.date : 'all',
+    }))
+  } catch { /* ignore */ }
+}
+
 /** 读取某个目录的本地缓存；没有缓存或数据损坏时返回 null。 */
 export function readDirCache(path) {
   const s = ls()

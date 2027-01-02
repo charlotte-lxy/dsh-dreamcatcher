@@ -1,10 +1,11 @@
 'use strict'
 import * as React from 'react'
 import { rpc, errText, fmtSize, fmtTime, streamUrl, subscribeEvents } from '../api.js'
-import { Btn, SegTabs, Spinner, Notice, Modal, Empty } from '../ui.jsx'
+import { Btn, SegTabs, Spinner, Notice, Modal, Empty, Checkbox, Select } from '../ui.jsx'
 import {
   readDirCache, writeDirCache, readLastDir, writeLastDir, readCloudFilter, writeCloudFilter,
   thumbKeyOf, getThumb, putThumb,
+  readCloudSort, writeCloudSort, readCloudDisplay, writeCloudDisplay, readCloudAdvFilter, writeCloudAdvFilter,
 } from '../cloud-cache.js'
 
 const h = React.createElement
@@ -271,6 +272,126 @@ function ratingSummary(ratings, target) {
   return { count, avg: count ? sum / count : 0, counts }
 }
 
+function fmtDay(ts) {
+  const n = Number(ts)
+  if (!Number.isFinite(n) || n <= 0) return ''
+  return fmtTime(n < 1e12 ? n * 1000 : n).slice(0, 10)
+}
+
+function fmtAvg(avg) {
+  const n = Math.round(Number(avg) * 10) / 10
+  return Number.isInteger(n) ? String(n) : n.toFixed(1)
+}
+
+const SORT_OPTIONS = [
+  { key: 'name', label: '名称' },
+  { key: 'mtime', label: '修改日期' },
+  { key: 'ctime', label: '上传日期' },
+  { key: 'size', label: '文件大小' },
+  { key: 'rating', label: '总评分' },
+]
+
+const RATING_FILTER_OPTIONS = [
+  { value: 'all', label: '不限' },
+  { value: 'none', label: '未评分' },
+  { value: '1', label: '1 星及以上' },
+  { value: '2', label: '2 星及以上' },
+  { value: '3', label: '3 星及以上' },
+  { value: '4', label: '4 星及以上' },
+  { value: '5', label: '5 星及以上' },
+]
+
+const DATE_FILTER_OPTIONS = [
+  { value: 'all', label: '不限' },
+  { value: 'today', label: '今天' },
+  { value: '7d', label: '近 7 天' },
+  { value: '30d', label: '近 30 天' },
+  { value: '90d', label: '近 90 天' },
+]
+
+const DISPLAY_OPTIONS = [
+  { key: 'uploadDate', label: '显示上传日期' },
+  { key: 'size', label: '显示文件大小' },
+  { key: 'tags', label: '显示标签' },
+  { key: 'rating', label: '显示评分' },
+]
+
+function TileTags({ tags }) {
+  const shown = tags.slice(0, 5)
+  const rest = tags.length - shown.length
+  return h('div', { className: 'dc-cf-tile-tags' },
+    shown.map((t) => h('span', { key: t.id, className: 'dc-cf-tile-tag', title: t.name },
+      h('i', { style: { background: t.color || '#4f8cff' } }), h('span', null, t.name))),
+    rest > 0 ? h('span', { className: 'dc-cf-tile-more' }, `+${rest}`) : null)
+}
+
+// 筛选面板：标签（任一 / 全部、未打标签）、总评分、修改日期。
+function FilterPanel({ adv, tags, onChange, onClear }) {
+  const toggleTag = (id) => {
+    const nextTags = adv.tags.includes(id) ? adv.tags.filter((x) => x !== id) : [...adv.tags, id]
+    onChange({ tags: nextTags, untagged: false })
+  }
+  return h(React.Fragment, null,
+    h('div', { className: 'dc-cf-pop-sec' },
+      h('div', { className: 'dc-cf-pop-title' }, '标签'),
+      tags.length
+        ? h('div', { className: 'dc-cf-pop-chips' }, tags.map((t) => h('button', {
+            key: t.id, type: 'button',
+            className: 'dc-cf-pop-chip' + (adv.tags.includes(t.id) ? ' is-on' : ''),
+            onClick: () => toggleTag(t.id),
+          }, h('span', { className: 'dc-cf-chip-dot', style: { background: t.color || '#4f8cff' } }), h('span', null, t.name))))
+        : h('div', { className: 'dc-cf-pop-hint' }, '还没有共享标签'),
+      h('div', { className: 'dc-cf-pop-row' },
+        h('span', { className: 'dc-cf-pop-label' }, '匹配'),
+        ['any', 'all'].map((m) => h('button', {
+          key: m, type: 'button',
+          className: 'dc-cf-pop-chip' + (adv.tagMode === m ? ' is-on' : ''),
+          onClick: () => onChange({ tagMode: m }),
+        }, m === 'any' ? '任一标签' : '全部标签'))),
+      h(Checkbox, {
+        checked: !!adv.untagged,
+        onChange: (c) => onChange({ untagged: c, tags: c ? [] : adv.tags }),
+        label: '只看未打标签',
+      })),
+    h('div', { className: 'dc-cf-pop-sec' },
+      h('div', { className: 'dc-cf-pop-title' }, '总评分'),
+      h(Select, { value: adv.rating, onChange: (v) => onChange({ rating: v }), options: RATING_FILTER_OPTIONS }),
+      h('div', { className: 'dc-cf-pop-hint' }, '评分筛选只作用于文件（按所有设备平均分）')),
+    h('div', { className: 'dc-cf-pop-sec' },
+      h('div', { className: 'dc-cf-pop-title' }, '修改日期'),
+      h(Select, { value: adv.date, onChange: (v) => onChange({ date: v }), options: DATE_FILTER_OPTIONS })),
+    h('button', { type: 'button', className: 'dc-cf-pop-clear', onClick: onClear }, '清除筛选'))
+}
+
+function SortPanel({ sortCfg, onChange }) {
+  return h(React.Fragment, null,
+    h('div', { className: 'dc-cf-pop-title' }, '排序方式'),
+    h('div', { className: 'dc-cf-pop-list' },
+      SORT_OPTIONS.map((o) => h('button', {
+        key: o.key, type: 'button',
+        className: 'dc-cf-pop-opt' + (sortCfg.key === o.key ? ' is-on' : ''),
+        onClick: () => onChange({ key: o.key }),
+      }, o.label, sortCfg.key === o.key ? h('span', { className: 'dc-cf-pop-opt-mark' }, sortCfg.dir === 'desc' ? '↓' : '↑') : null))),
+    h('div', { className: 'dc-cf-pop-sep' }),
+    h('div', { className: 'dc-cf-pop-row' },
+      h('span', { className: 'dc-cf-pop-label' }, '方向'),
+      h('div', { className: 'dc-cf-seg' },
+        h('button', { type: 'button', className: sortCfg.dir === 'asc' ? 'is-on' : '', onClick: () => onChange({ dir: 'asc' }) }, '↑ 升序'),
+        h('button', { type: 'button', className: sortCfg.dir === 'desc' ? 'is-on' : '', onClick: () => onChange({ dir: 'desc' }) }, '↓ 降序'))),
+    h('div', { className: 'dc-cf-pop-hint' }, '文件夹始终排在最前（按名称升序）。'))
+}
+
+function DisplayPanel({ display, onChange }) {
+  return h(React.Fragment, null,
+    h('div', { className: 'dc-cf-pop-title' }, '在文件和文件夹条目中显示'),
+    DISPLAY_OPTIONS.map((o) => h(Checkbox, {
+      key: o.key, checked: !!display[o.key],
+      onChange: (c) => onChange({ [o.key]: c }),
+      label: o.label,
+    })),
+    h('div', { className: 'dc-cf-pop-hint' }, '上传日期取 NAS 的创建时间；文件夹只显示名称和标签，评分显示所有设备的平均分。'))
+}
+
 // 右侧详情侧边栏：文件详情、共享标签（搜索添加 / 悬浮删除）、总评分与个人评分。
 function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, onRetry, notify }) {
   const kind = item.kind
@@ -450,8 +571,13 @@ export function CloudFiles({ notify }) {
   const [selected, setSelected] = React.useState(null)
   const [sideOpen, setSideOpen] = React.useState(false)
   const [ft, setFt] = React.useState(null)
+  const [sortCfg, setSortCfg] = React.useState(() => readCloudSort())
+  const [display, setDisplay] = React.useState(() => readCloudDisplay())
+  const [adv, setAdv] = React.useState(() => readCloudAdvFilter())
+  const [menu, setMenu] = React.useState('')
   const seqRef = React.useRef(0)
   const clickTimer = React.useRef(null)
+  const toolsRef = React.useRef(null)
 
   const load = React.useCallback(async (p) => {
     const cached = readDirCache(p)
@@ -516,15 +642,101 @@ export function CloudFiles({ notify }) {
     }
   }, [notify])
 
+  React.useEffect(() => {
+    if (!menu) return undefined
+    const onDown = (e) => { if (toolsRef.current && !toolsRef.current.contains(e.target)) setMenu('') }
+    const onKey = (e) => { if (e.key === 'Escape') setMenu('') }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
+  }, [menu])
+
+  const changeSort = (patch) => { const next = { ...sortCfg, ...patch }; setSortCfg(next); writeCloudSort(next) }
+  const changeDisplay = (patch) => { const next = { ...display, ...patch }; setDisplay(next); writeCloudDisplay(next) }
+  const changeAdv = (patch) => { const next = { ...adv, ...patch }; setAdv(next); writeCloudAdvFilter(next) }
+  const clearAdv = () => { const next = { tags: [], tagMode: 'any', untagged: false, rating: 'all', date: 'all' }; setAdv(next); writeCloudAdvFilter(next) }
+
   const counts = React.useMemo(() => {
     const c = { video: 0, audio: 0, image: 0, other: 0 }
     for (const f of files) c[kindOf(f.name)] += 1
     return c
   }, [files])
 
+  const store = (ft && ft.store) || null
+  const sharedTags = React.useMemo(() => ((store && store.tags) || []).filter((t) => t && !t.deletedAt), [store])
+  const sharedAssign = React.useMemo(() => ((store && store.assignments) || []).filter((a) => a && !a.deletedAt), [store])
+  const sharedRatings = React.useMemo(() => ((store && store.ratings) || []).filter((r) => r && !r.deletedAt), [store])
+  const tagById = React.useMemo(() => { const m = {}; for (const t of sharedTags) m[t.id] = t; return m }, [sharedTags])
+  const tagsOf = (kind, path) => {
+    const ids = []
+    for (const a of sharedAssign) {
+      if (a.target && a.target.kind === kind && a.target.path === path && tagById[a.tagId] && !ids.includes(a.tagId)) ids.push(a.tagId)
+    }
+    return ids.map((id) => tagById[id])
+  }
+
+  const hasAdvFilter = adv.tags.length > 0 || adv.untagged || adv.rating !== 'all' || adv.date !== 'all'
+  const activeFilterCount = (adv.tags.length ? 1 : 0) + (adv.untagged ? 1 : 0) + (adv.rating !== 'all' ? 1 : 0) + (adv.date !== 'all' ? 1 : 0)
+  const ratingActive = adv.rating !== 'all'
+  const dateCutoff = (() => {
+    if (adv.date === 'today') { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() }
+    const days = adv.date === '7d' ? 7 : adv.date === '30d' ? 30 : adv.date === '90d' ? 90 : 0
+    return days ? Date.now() - days * 86400000 : 0
+  })()
+  const timeOk = (ts) => {
+    if (adv.date === 'all') return true
+    const n = Number(ts) || 0
+    if (n <= 0) return false
+    return (n < 1e12 ? n * 1000 : n) >= dateCutoff
+  }
+  const tagsOk = (tags) => {
+    if (adv.untagged) return tags.length === 0
+    if (!adv.tags.length) return true
+    const ids = tags.map((t) => t.id)
+    return adv.tagMode === 'all' ? adv.tags.every((id) => ids.includes(id)) : adv.tags.some((id) => ids.includes(id))
+  }
+  const ratingOk = (rs) => {
+    if (adv.rating === 'all') return true
+    if (adv.rating === 'none') return rs.count === 0
+    return rs.count > 0 && rs.avg >= Number(adv.rating)
+  }
+
+  const nameCmp = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh', { numeric: true, sensitivity: 'base' })
+  const dirMul = sortCfg.dir === 'desc' ? -1 : 1
+  const sortFiles = (a, b) => {
+    let r = 0
+    if (sortCfg.key === 'name') r = nameCmp(a, b)
+    else if (sortCfg.key === 'size') r = (Number(a.size) || 0) - (Number(b.size) || 0)
+    else if (sortCfg.key === 'mtime') r = (Number(a.mtime) || 0) - (Number(b.mtime) || 0)
+    else if (sortCfg.key === 'ctime') r = (Number(a.ctime) || 0) - (Number(b.ctime) || 0)
+    else if (sortCfg.key === 'rating') {
+      const ha = a._rating.count > 0
+      const hb = b._rating.count > 0
+      if (ha !== hb) return ha ? -1 : 1
+      if (!ha) return nameCmp(a, b)
+      r = a._rating.avg - b._rating.avg
+      if (r === 0) r = nameCmp(a, b)
+      return r * dirMul
+    }
+    if (r === 0) r = nameCmp(a, b)
+    return r * dirMul
+  }
+
   const q = kw.trim().toLowerCase()
-  const shownDirs = dirs.filter((d) => !q || String(d.name || '').toLowerCase().includes(q))
-  const shownFiles = files.filter((f) => (filter === 'all' || kindOf(f.name) === filter) && (!q || String(f.name || '').toLowerCase().includes(q)))
+  const decoratedDirs = dirs.map((d) => {
+    const path = d.path || joinSeg(cur, d.name)
+    return { ...d, path, kind: 'directory', _tags: tagsOf('directory', path) }
+  })
+  const shownDirs = decoratedDirs
+    .filter((d) => (!q || String(d.name || '').toLowerCase().includes(q)) && tagsOk(d._tags) && timeOk(d.mtime) && !ratingActive)
+    .sort((a, b) => nameCmp(a, b))
+  const decoratedFiles = files.map((f) => {
+    const path = f.path || joinSeg(cur, f.name)
+    return { ...f, path, kind: kindOf(f.name), _tags: tagsOf('file', path), _rating: ratingSummary(sharedRatings, { kind: 'file', path }) }
+  })
+  const shownFiles = decoratedFiles
+    .filter((f) => (filter === 'all' || f.kind === filter) && (!q || String(f.name || '').toLowerCase().includes(q)) && tagsOk(f._tags) && ratingOk(f._rating) && timeOk(f.mtime))
+    .sort(sortFiles)
   const crumbs = crumbsOf(cur)
 
   const openDir = (p) => {
@@ -610,15 +822,35 @@ export function CloudFiles({ notify }) {
           ],
         }),
         h('span', { className: 'dc-grow' }),
-        h('span', { className: 'dc-hint' }, '单击选中并在右侧查看详情 · 双击打开')),
+        h('div', { className: 'dc-cf-tools', ref: toolsRef },
+          h('button', {
+            type: 'button', className: 'dc-cf-tool' + (menu === 'filter' ? ' is-open' : ''),
+            'aria-expanded': menu === 'filter',
+            onClick: () => setMenu(menu === 'filter' ? '' : 'filter'),
+          }, '筛选', activeFilterCount ? h('span', { className: 'dc-cf-tool-badge' }, activeFilterCount) : null),
+          h('button', {
+            type: 'button', className: 'dc-cf-tool' + (menu === 'sort' ? ' is-open' : ''),
+            'aria-expanded': menu === 'sort',
+            onClick: () => setMenu(menu === 'sort' ? '' : 'sort'),
+          }, '排序'),
+          h('button', {
+            type: 'button', className: 'dc-cf-tool' + (menu === 'display' ? ' is-open' : ''),
+            'aria-expanded': menu === 'display',
+            onClick: () => setMenu(menu === 'display' ? '' : 'display'),
+          }, '显示设置'),
+          menu === 'filter' ? h('div', { className: 'dc-cf-pop' }, h(FilterPanel, { adv, tags: sharedTags, onChange: changeAdv, onClear: clearAdv })) : null,
+          menu === 'sort' ? h('div', { className: 'dc-cf-pop dc-cf-pop-sort' }, h(SortPanel, { sortCfg, onChange: changeSort })) : null,
+          menu === 'display' ? h('div', { className: 'dc-cf-pop dc-cf-pop-display' }, h(DisplayPanel, { display, onChange: changeDisplay })) : null,
+        )),
       err ? h('div', { style: { marginTop: 10 } }, h(Notice, { tone: 'error' }, err)) : null,
       loading
         ? h('div', { className: 'dc-empty' }, h(Spinner, { label: '正在读取绿联云目录…' }))
         : (shownDirs.length || shownFiles.length)
           ? h('div', { className: 'dc-cf-grid' },
             shownDirs.map((d) => {
-              const dp = d.path || joinSeg(cur, d.name)
+              const dp = d.path
               const sel = !!selected && selected.kind === 'directory' && selected.path === dp
+              const dtags = display.tags ? d._tags : []
               return h('button', {
                 key: 'd:' + dp, type: 'button', className: 'dc-cf-tile' + (sel ? ' is-selected' : ''),
                 title: dp,
@@ -627,12 +859,16 @@ export function CloudFiles({ notify }) {
               },
                 h('div', { className: 'dc-cf-thumb-wrap' }, h('div', { className: 'dc-cf-thumb dc-cf-thumb-icon dc-cf-folder-icon' }, '📁')),
                 h('div', { className: 'dc-cf-tile-name' }, d.name || '未命名'),
-                h('div', { className: 'dc-cf-tile-sub' }, h('span', null, '文件夹')))
+                h('div', { className: 'dc-cf-tile-sub' }, h('span', null, '文件夹')),
+                dtags.length ? h(TileTags, { tags: dtags }) : null)
             }),
             shownFiles.map((f) => {
-              const kind = kindOf(f.name)
-              const fp = f.path || joinSeg(cur, f.name)
+              const kind = f.kind
+              const fp = f.path
               const sel = !!selected && selected.kind === 'file' && selected.path === fp
+              const ftags = display.tags ? f._tags : []
+              const rs = f._rating
+              const showRating = display.rating && rs.count > 0
               return h('button', {
                 key: 'f:' + fp, type: 'button', className: 'dc-cf-tile' + (sel ? ' is-selected' : ''),
                 title: fp,
@@ -643,10 +879,12 @@ export function CloudFiles({ notify }) {
                 h('div', { className: 'dc-cf-tile-name' }, f.name || '未命名'),
                 h('div', { className: 'dc-cf-tile-sub' },
                   h('span', null, KIND_LABEL[kind]),
-                  h('span', null, fmtSize(f.size)),
-                  f.mtime ? h('span', null, fmtStamp(f.mtime)) : null))
+                  display.size ? h('span', null, fmtSize(f.size)) : null,
+                  display.uploadDate && f.ctime ? h('span', { title: '上传日期（创建时间）' }, fmtDay(f.ctime)) : null,
+                  showRating ? h('span', { className: 'dc-cf-tile-rating', title: `总评分 ${fmtAvg(rs.avg)}（${rs.count} 个评分）` }, '★ ', fmtAvg(rs.avg)) : null),
+                ftags.length ? h(TileTags, { tags: ftags }) : null)
             }))
-          : h(Empty, null, q || filter !== 'all' ? '没有匹配的文件或文件夹' : '此目录下没有子文件夹或文件'),
+          : h(Empty, null, q || filter !== 'all' || hasAdvFilter ? '没有匹配的文件或文件夹' : '此目录下没有子文件夹或文件'),
       err && !loading ? h('div', { className: 'dc-row', style: { marginTop: 10 } }, h(Btn, { onClick: () => load(cur) }, '重试读取')) : null),
         h(Notice, null, '浏览绿联云上的文件夹与文件：图片、视频会显示缩略图；单击文件或文件夹会在右侧展开详情（文件信息、标签、评分），双击文件即可在线查看（视频、音频、图片），双击文件夹进入。目录结构和视频缩略图会缓存在本机浏览器里，再次打开时先显示本地缓存并在后台核对最新内容。请先在「设置 → 账号」中登录绿联云。')),
       selected && sideOpen ? h(FileDetailSidebar, {
