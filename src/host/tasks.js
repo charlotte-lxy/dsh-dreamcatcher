@@ -7,7 +7,7 @@ import { explainYtDlpError, formatFromInfo, ytdlpProxyFor, assertYtDlp, runYtDlp
 import { streamDownload } from './proxyFetch.js'
 import * as hanime from './hanime.js'
 import { UA } from './auth.js'
-import { detectMedia, fetchTagsFor, loadTagStore, tagsForFile, saveTagStore } from './tags.js'
+import { detectMedia, fetchTagsFor, loadTagStore, tagsForFile, saveTagStore, normalizeTagNames } from './tags.js'
 
 const SITE_SET = ['bilibili', 'hanime', 'youtube', 'other']
 const ACTIVE = new Set(['queued', 'downloading'])
@@ -602,10 +602,11 @@ export class TaskManager {
     try {
       const media = detectMedia(path.basename(file))
       if (media) {
-        const tags = await fetchTagsFor(media.site, media.id, {
+        const fetched = await fetchTagsFor(media.site, media.id, {
           paths: this.paths, settings, root: effectiveDownloadDir(this.paths, settings),
         })
-        if (Array.isArray(tags)) {
+        if (Array.isArray(fetched)) {
+          const tags = normalizeTagNames(fetched)
           const store = loadTagStore(this.paths)
           const key = path.resolve(file)
           if (tags.length) {

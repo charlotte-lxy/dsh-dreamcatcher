@@ -298,6 +298,61 @@ export function applyOperation(store, op, actor, now, opts = {}) {
     return next
   }
 
+  // 把多个源标签合并到目标标签：源分配改挂到目标（同一目标上已有分配则不重复），源标签写墓碑。
+  // 重放幂等：源标签若已合并到同一目标则跳过；所有源都已合并时返回原库引用。
+  if (type === 'mergeTags') {
+    const targetId = String(o.targetId || '')
+    const target = next.tags.find((t) => t.id === targetId && !t.deletedAt)
+    if (!target) throw logical('目标标签不存在或已删除')
+    const rawSources = Array.isArray(o.sourceIds) ? o.sourceIds.map((id) => String(id || '')) : []
+    const dedup = []
+    for (const id of rawSources) {
+      if (id && !dedup.includes(id)) dedup.push(id)
+    }
+    if (!dedup.length) throw logical('请至少选择一个要合并的源标签')
+    if (dedup.includes(targetId)) throw logical('源标签不能与目标标签相同')
+    const tagsById = new Map(next.tags.map((t) => [t.id, t]))
+    const pending = []
+    for (const id of dedup) {
+      const s = tagsById.get(id)
+      if (!s) throw logical(`源标签不存在：${id}`)
+      if (s.deletedAt) {
+        if (s.mergedInto === targetId) continue
+        throw logical(`源标签不存在或已删除：${id}`)
+      }
+      pending.push(id)
+    }
+    if (!pending.length) return store
+    const sourceSet = new Set(pending)
+    const occupied = new Set()
+    for (const a of next.assignments) {
+      if (!a.deletedAt && a.tagId === targetId && a.target) {
+        occupied.add(a.target.kind + '\u0000' + a.target.path)
+      }
+    }
+    for (const a of next.assignments) {
+      if (a.deletedAt || !sourceSet.has(a.tagId) || !a.target) continue
+      const key = a.target.kind + '\u0000' + a.target.path
+      if (occupied.has(key)) {
+        // 目标标签已关联同一目标：源分配墓碑化，避免重复分配
+        a.deletedAt = ts
+        a.updatedAt = ts
+      } else {
+        a.tagId = targetId
+        a.updatedAt = ts
+        occupied.add(key)
+      }
+    }
+    for (const id of pending) {
+      const s = tagsById.get(id)
+      s.deletedAt = ts
+      s.mergedInto = targetId
+      s.updatedAt = ts
+    }
+    touch(next, who, ts)
+    return next
+  }
+
   if (type === 'attachTag') {
     const tagId = String(o.tagId || '')
     const tag = next.tags.find((t) => t.id === tagId && !t.deletedAt)

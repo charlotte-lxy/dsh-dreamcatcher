@@ -28,7 +28,7 @@ const CHANNELS = new Set([
   'subs:sync', 'subs:syncAll',
   'ugreen:config', 'ugreen:save', 'ugreen:test', 'ugreen:logout', 'ugreen:listDir', 'ugreen:mkdir',
   'uploads:list', 'uploads:clearHistory', 'uploads:clearLocal',
-  'files:list', 'tags:tagAll', 'files:trash',
+  'files:list', 'tags:tagAll', 'tags:apply', 'files:trash',
   'engine:update', 'update:check', 'folders:list',
   'history:list', 'history:add', 'history:remove',
   'filetags:get', 'filetags:sync', 'filetags:saveConfig', 'filetags:mutate', 'filetags:retry', 'filetags:exportCorrupt', 'filetags:reset',
@@ -681,6 +681,11 @@ export class App {
       }
       case 'files:list': return filesMod.listFiles(this._downloadDir(), this.paths)
       case 'tags:tagAll': return await this.tagAll()
+      case 'tags:apply': {
+        const out = tagsMod.runAutoTagOp(this.paths, args.op !== undefined ? args.op : args)
+        if (out.changed) this.broadcast('files:changed', {})
+        return out
+      }
       case 'files:trash': {
         const target = String(args.path || '').trim()
         if (!target) throw new Error('缺少要删除的文件路径')

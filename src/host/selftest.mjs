@@ -243,6 +243,48 @@ try {
   assert.equal(r.result.total, 0)
   ok('tags:tagAll 空目录返回计数结构')
 
+  // 自动标签治理：tags:apply（改名 / 合并 / 删除 / 规范化）
+  const dl = path.join(HOME, 'downloads')
+  const autoStore = {
+    [path.join(dl, 'a.mp4')]: { site: 'bilibili', id: 'BV1aa411c7aa', tags: ['中字', 'vlog', ' VLOG ', '番剧'], fetchedAt: 1 },
+    [path.join(dl, 'b.mp4')]: { site: 'bilibili', id: 'BV1bb411c7bb', tags: ['ＶＬＯＧ', '番剧', '中文字幕'], fetchedAt: 1 },
+  }
+  fs.writeFileSync(paths.tagsFile, JSON.stringify(autoStore))
+  const tagsOf = (store, name) => Object.entries(store).find(([k]) => k.endsWith(name))[1].tags
+  r = await app.rpc({ channel: 'tags:apply', args: { op: { type: 'normalize' } } })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.changed, true)
+  const afterNorm = JSON.parse(fs.readFileSync(paths.tagsFile, 'utf8'))
+  assert.deepEqual(tagsOf(afterNorm, 'a.mp4'), ['中文字幕', 'vlog', '番剧'], '规范化：别名折叠、全半角与大小写统一、去重')
+  assert.deepEqual(tagsOf(afterNorm, 'b.mp4'), ['VLOG', '番剧', '中文字幕'])
+  ok('tags:apply normalize：别名折叠 + 全半角/大小写统一 + 去重')
+
+  r = await app.rpc({ channel: 'tags:apply', args: { op: { type: 'normalize' } } })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.changed, false, '已规范的库再次规范化不产生变更')
+  r = await app.rpc({ channel: 'tags:apply', args: { op: { type: 'renameTag', from: '番剧', to: '动漫' } } })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.affectedFiles, 2)
+  r = await app.rpc({ channel: 'tags:apply', args: { op: { type: 'renameTag', from: '动漫', to: 'vlog' } } })
+  assert.equal(r.ok, false)
+  assert.match(r.error.message, /已存在标签/)
+  ok('tags:apply renameTag：全库改名；目标名已存在时拒绝并提示合并')
+
+  r = await app.rpc({ channel: 'tags:apply', args: { op: { type: 'mergeTags', from: ['动漫', 'VLOG'], to: 'vlog' } } })
+  assert.equal(r.ok, true)
+  assert.equal(r.result.changed, true)
+  const afterMerge = JSON.parse(fs.readFileSync(paths.tagsFile, 'utf8'))
+  assert.deepEqual(tagsOf(afterMerge, 'a.mp4'), ['中文字幕', 'vlog'], '合并后源标签被替换并与目标去重')
+  assert.deepEqual(tagsOf(afterMerge, 'b.mp4'), ['vlog', '中文字幕'])
+  r = await app.rpc({ channel: 'tags:apply', args: { op: { type: 'deleteTag', name: 'vlog' } } })
+  assert.equal(r.ok, true)
+  const afterDel = JSON.parse(fs.readFileSync(paths.tagsFile, 'utf8'))
+  assert.deepEqual(tagsOf(afterDel, 'a.mp4'), ['中文字幕'])
+  assert.deepEqual(tagsOf(afterDel, 'b.mp4'), ['中文字幕'], '删除标签只移除标签，保留文件条目')
+  r = await app.rpc({ channel: 'tags:apply', args: { op: { type: 'bogus' } } })
+  assert.equal(r.ok, false)
+  ok('tags:apply mergeTags / deleteTag：跨文件合并去重、删除保留文件条目、未知操作报错')
+
   // 7. 认证
   r = await app.rpc({ channel: 'auth:status' })
   assert.equal(r.ok, true)

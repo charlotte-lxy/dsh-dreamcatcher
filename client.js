@@ -1576,6 +1576,200 @@ var __dshDreamCatcherClient = (() => {
       )
     );
   }
+  function AutoTagDialog({ files, notify, onClose, onChanged }) {
+    const [busy, setBusy] = React6.useState("");
+    const [err, setErr] = React6.useState("");
+    const [editing, setEditing] = React6.useState("");
+    const [editName, setEditName] = React6.useState("");
+    const [merging, setMerging] = React6.useState("");
+    const [mergeTo, setMergeTo] = React6.useState("");
+    const [deleting, setDeleting] = React6.useState("");
+    const agg = React6.useMemo(() => {
+      const map = /* @__PURE__ */ new Map();
+      for (const f of files) {
+        for (const t of f.tags || []) {
+          const display = String(t);
+          const key = display.toLowerCase();
+          const row = map.get(key) || { key, name: display, count: 0 };
+          row.count += 1;
+          map.set(key, row);
+        }
+      }
+      return [...map.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    }, [files]);
+    const clearRows = () => {
+      setEditing("");
+      setEditName("");
+      setMerging("");
+      setMergeTo("");
+      setDeleting("");
+      setErr("");
+    };
+    const runOp = async (op) => {
+      setBusy("op");
+      setErr("");
+      try {
+        const res = await rpc("tags:apply", { op });
+        if (res && res.changed) notify(`已更新 ${res.affectedFiles} 个文件的自动标签`);
+        else notify("没有需要变更的标签");
+        await onChanged();
+        return res;
+      } catch (e) {
+        const m = errText(e);
+        setErr(m);
+        notify(m, "error");
+        return null;
+      } finally {
+        setBusy("");
+      }
+    };
+    const saveEdit = async (row) => {
+      const to = editName.trim();
+      if (!to) {
+        setErr("请输入新的标签名");
+        return;
+      }
+      if (to === row.name) {
+        setEditing("");
+        setEditName("");
+        return;
+      }
+      if (agg.some((r) => r.key === to.toLowerCase())) {
+        setErr(`已存在标签「${to}」，请使用「合并」`);
+        return;
+      }
+      const res = await runOp({ type: "renameTag", from: row.name, to });
+      if (res) {
+        setEditing("");
+        setEditName("");
+      }
+    };
+    const saveMerge = async (row) => {
+      if (!mergeTo) {
+        setErr("请选择要合并到的目标标签");
+        return;
+      }
+      const res = await runOp({ type: "mergeTags", from: [row.name], to: mergeTo });
+      if (res) {
+        setMerging("");
+        setMergeTo("");
+      }
+    };
+    const removeTag = async (row) => {
+      const res = await runOp({ type: "deleteTag", name: row.name });
+      if (res) setDeleting("");
+    };
+    const normalizeAll = async () => {
+      clearRows();
+      await runOp({ type: "normalize" });
+    };
+    const opBusy = busy === "op";
+    const mergeOptions = (row) => [{ value: "", label: "选择目标标签…" }].concat(
+      agg.filter((r) => r.key !== row.key).map((r) => ({ value: r.name, label: r.name }))
+    );
+    return h6(
+      Modal,
+      {
+        title: "整理自动标签",
+        onClose,
+        width: 660,
+        footer: h6(
+          React6.Fragment,
+          null,
+          h6(Btn, { size: "sm", disabled: opBusy || !agg.length, onClick: normalizeAll, title: "统一空白、全半角、大小写与内置同义标签，并去重" }, "一键规范化"),
+          h6("span", { className: "dc-grow" }),
+          h6(Btn, { onClick: onClose }, "关闭")
+        )
+      },
+      h6(
+        "div",
+        { className: "dc-col", style: { gap: 10 } },
+        h6(
+          "div",
+          { className: "dc-hint" },
+          `共 ${agg.length} 个自动标签，来自 ${files.length} 个媒体文件。自动标签由站点原始标签生成：改名或合并会改写所有文件上的同名标签，删除会从所有文件上移除该标签。`
+        ),
+        err ? h6(Notice, { tone: "error" }, err) : null,
+        agg.length ? h6(
+          "div",
+          { className: "dc-col", style: { gap: 2, maxHeight: 380, overflow: "auto" } },
+          agg.map((row) => h6(
+            "div",
+            { key: row.key, className: "dc-row", style: { gap: 8, alignItems: "center", padding: "4px 0" } },
+            editing === row.key ? h6(
+              React6.Fragment,
+              null,
+              h6("span", { className: "dc-tag", style: { flex: "0 0 auto" } }, row.name),
+              h6("span", { className: "dc-hint", style: { flex: "0 0 auto" } }, "→"),
+              h6("input", {
+                className: "dc-input",
+                style: { width: 170 },
+                maxLength: 40,
+                value: editName,
+                placeholder: "新的标签名",
+                onChange: (e) => setEditName(e.target.value),
+                onKeyDown: (e) => {
+                  if (e.key === "Enter") saveEdit(row);
+                }
+              }),
+              h6(Btn, { size: "sm", variant: "primary", disabled: opBusy, onClick: () => saveEdit(row) }, "保存"),
+              h6(Btn, { size: "sm", onClick: () => {
+                setEditing("");
+                setEditName("");
+                setErr("");
+              } }, "取消")
+            ) : merging === row.key ? h6(
+              React6.Fragment,
+              null,
+              h6("span", { className: "dc-tag", style: { flex: "0 0 auto" } }, row.name),
+              h6("span", { className: "dc-hint", style: { flex: "0 0 auto" } }, "→"),
+              h6(Select, { value: mergeTo, style: { width: 170 }, options: mergeOptions(row), onChange: setMergeTo }),
+              h6(Btn, { size: "sm", variant: "primary", disabled: opBusy || !mergeTo, onClick: () => saveMerge(row) }, "合并"),
+              h6(Btn, { size: "sm", onClick: () => {
+                setMerging("");
+                setMergeTo("");
+                setErr("");
+              } }, "取消")
+            ) : deleting === row.key ? h6(
+              React6.Fragment,
+              null,
+              h6("span", { className: "dc-file-name", style: { flex: "1 1 auto" } }, `从所有文件移除「${row.name}」？`),
+              h6(Btn, { size: "sm", variant: "danger", disabled: opBusy, onClick: () => removeTag(row) }, "确认删除"),
+              h6(Btn, { size: "sm", onClick: () => {
+                setDeleting("");
+                setErr("");
+              } }, "取消")
+            ) : h6(
+              React6.Fragment,
+              null,
+              h6("span", { className: "dc-tag", style: { flex: "1 1 auto", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: row.name }, row.name),
+              h6("span", { className: "dc-hint", style: { flex: "0 0 auto" } }, `${row.count} 个文件`),
+              h6(Btn, { size: "sm", onClick: () => {
+                setEditing(row.key);
+                setEditName(row.name);
+                setMerging("");
+                setDeleting("");
+                setErr("");
+              }, disabled: opBusy }, "改名"),
+              h6(Btn, { size: "sm", onClick: () => {
+                setMerging(row.key);
+                setMergeTo("");
+                setEditing("");
+                setDeleting("");
+                setErr("");
+              }, disabled: opBusy }, "合并"),
+              h6(Btn, { size: "sm", variant: "ghost", onClick: () => {
+                setDeleting(row.key);
+                setEditing("");
+                setMerging("");
+                setErr("");
+              }, disabled: opBusy }, "删除")
+            )
+          ))
+        ) : h6("div", { className: "dc-empty" }, "当前没有自动标签可整理。先在资源管理中点击「一键打标」，或先下载带标签的视频。")
+      )
+    );
+  }
   function FilesPage({ notify, filesTick }) {
     const [filter, setFilter] = React6.useState("all");
     const [data, setData] = React6.useState(null);
@@ -1585,6 +1779,7 @@ var __dshDreamCatcherClient = (() => {
     const [removing, setRemoving] = React6.useState(null);
     const [deleting, setDeleting] = React6.useState(false);
     const [showCloud, setShowCloud] = React6.useState(false);
+    const [showTagTool, setShowTagTool] = React6.useState(false);
     const dataRef = React6.useRef(null);
     dataRef.current = data;
     const load = React6.useCallback(async (silent) => {
@@ -1685,6 +1880,7 @@ var __dshDreamCatcherClient = (() => {
           h6(Btn, { size: "sm", onClick: () => copy(root, "目录"), disabled: !root || copying }, "复制目录"),
           h6(Btn, { size: "sm", onClick: openRoot, disabled: !root }, "打开目录"),
           h6(Btn, { size: "sm", onClick: () => setShowCloud(true), disabled: !data }, "云视频"),
+          h6(Btn, { size: "sm", onClick: () => setShowTagTool(true), disabled: !data || loading }, "整理标签"),
           h6(Btn, { size: "sm", onClick: tagAll, disabled: tagging || loading }, tagging ? h6(Spinner, { label: "打标中" }) : "一键打标"),
           h6(Btn, { size: "sm", onClick: () => load(), disabled: loading }, loading ? "刷新中…" : "刷新")
         ),
@@ -1734,6 +1930,7 @@ var __dshDreamCatcherClient = (() => {
         h6("div", { className: "dc-hint", style: { wordBreak: "break-all" } }, removing.path || removing.name),
         h6("div", { className: "dc-hint" }, "文件会被移动到系统回收站，可稍后恢复。")
       )) : null,
+      showTagTool ? h6(AutoTagDialog, { files, notify, onClose: () => setShowTagTool(false), onChanged: () => load(true) }) : null,
       showCloud ? h6(CloudVideoDialog, { notify, onClose: () => setShowCloud(false) }) : null
     );
   }
@@ -2935,6 +3132,8 @@ var __dshDreamCatcherClient = (() => {
     const [editingId, setEditingId] = React9.useState(null);
     const [editName, setEditName] = React9.useState("");
     const [delTag, setDelTag] = React9.useState(null);
+    const [mergeFrom, setMergeFrom] = React9.useState(null);
+    const [mergeTarget, setMergeTarget] = React9.useState("");
     const [attachId, setAttachId] = React9.useState("");
     const [err, setErr] = React9.useState("");
     const [confirmReset, setConfirmReset] = React9.useState(false);
@@ -3074,6 +3273,23 @@ var __dshDreamCatcherClient = (() => {
         notify(`已删除标签「${t.name}」及其全部分配`);
       }
     };
+    const openMerge = (t) => {
+      setMergeFrom(t);
+      setMergeTarget("");
+      setEditingId(null);
+      setDelTag(null);
+    };
+    const doMerge = async () => {
+      if (!mergeFrom || !mergeTarget) return notify("请选择目标标签", "error");
+      const src = mergeFrom;
+      const tgt = liveTags.find((x) => x.id === mergeTarget);
+      const r = await mutate({ type: "mergeTags", targetId: mergeTarget, sourceIds: [src.id] });
+      if (r) {
+        setMergeFrom(null);
+        setMergeTarget("");
+        notify(`已把「${src.name}」合并到「${tgt ? tgt.name : "目标标签"}」`);
+      }
+    };
     const attachTag = async (t) => {
       if (!target || !t) return notify("请先选择目标并选择标签", "error");
       const r = await mutate({ type: "attachTag", target, tagId: t.id });
@@ -3200,6 +3416,7 @@ var __dshDreamCatcherClient = (() => {
               setEditingId(t.id);
               setEditName(t.name);
             }, disabled: busy === "mutate" }, "改名"),
+            editingId === t.id ? null : h9(Btn, { size: "sm", onClick: () => openMerge(t), disabled: busy === "mutate" || liveTags.length < 2, title: "把此标签合并到另一个标签" }, "合并"),
             h9(Btn, { size: "sm", variant: "danger", onClick: () => setDelTag(t), disabled: busy === "mutate" }, "删除")
           ))
         ) : h9("div", { className: "dc-empty" }, "还没有标签。先在上面创建一个，然后选择文件或目录给它附加标签。")
@@ -3283,6 +3500,28 @@ var __dshDreamCatcherClient = (() => {
           setAttachId("");
         }
       }) : null,
+      mergeFrom ? h9(Modal, {
+        title: `合并标签「${mergeFrom.name}」`,
+        onClose: () => setMergeFrom(null),
+        width: 480,
+        footer: h9(
+          React9.Fragment,
+          null,
+          h9(Btn, { onClick: () => setMergeFrom(null) }, "取消"),
+          h9(Btn, { variant: "primary", disabled: busy === "mutate" || !mergeTarget, onClick: doMerge }, busy === "mutate" ? h9(Spinner, { label: "合并中…" }) : "确认合并")
+        )
+      }, h9(
+        "div",
+        { className: "dc-col", style: { gap: 10 } },
+        h9("div", null, `把「${mergeFrom.name}」上的所有文件/目录分配改挂到目标标签，然后删除「${mergeFrom.name}」。目标标签上已有的相同分配不会重复。`),
+        h9(Select, {
+          value: mergeTarget,
+          options: [{ value: "", label: "选择目标标签…" }].concat(liveTags.filter((x) => x.id !== mergeFrom.id).map((x) => ({ value: x.id, label: x.name }))),
+          style: { width: 260 },
+          onChange: setMergeTarget
+        }),
+        h9("div", { className: "dc-hint" }, "合并会写入共享标签库并同步到其它电脑，不可撤销。")
+      )) : null,
       delTag ? h9(Modal, {
         title: `删除标签「${delTag.name}」？`,
         onClose: () => setDelTag(null),

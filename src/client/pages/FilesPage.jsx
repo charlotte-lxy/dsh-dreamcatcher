@@ -1,7 +1,7 @@
 'use strict'
 import * as React from 'react'
 import { rpc, errText, fmtSize, fmtTime } from '../api.js'
-import { Btn, Tag, SegTabs, Empty, Notice, Spinner, Modal } from '../ui.jsx'
+import { Btn, Tag, SegTabs, Empty, Notice, Spinner, Modal, Select } from '../ui.jsx'
 import { CloudVideoDialog } from './CloudVideo.jsx'
 
 const h = React.createElement
@@ -74,6 +74,116 @@ function FileRow({ f, copying, onCopy, onRemove }) {
       h(Btn, { size: 'sm', variant: 'ghost', onClick: () => onRemove(f) }, '删除')))
 }
 
+/** 整理自动标签：改名 / 合并 / 删除 / 一键规范化（作用于所有文件上的同名标签）。 */
+function AutoTagDialog({ files, notify, onClose, onChanged }) {
+  const [busy, setBusy] = React.useState('')
+  const [err, setErr] = React.useState('')
+  const [editing, setEditing] = React.useState('')
+  const [editName, setEditName] = React.useState('')
+  const [merging, setMerging] = React.useState('')
+  const [mergeTo, setMergeTo] = React.useState('')
+  const [deleting, setDeleting] = React.useState('')
+
+  const agg = React.useMemo(() => {
+    const map = new Map()
+    for (const f of files) {
+      for (const t of f.tags || []) {
+        const display = String(t)
+        const key = display.toLowerCase()
+        const row = map.get(key) || { key, name: display, count: 0 }
+        row.count += 1
+        map.set(key, row)
+      }
+    }
+    return [...map.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+  }, [files])
+
+  const clearRows = () => { setEditing(''); setEditName(''); setMerging(''); setMergeTo(''); setDeleting(''); setErr('') }
+
+  const runOp = async (op) => {
+    setBusy('op'); setErr('')
+    try {
+      const res = await rpc('tags:apply', { op })
+      if (res && res.changed) notify(`已更新 ${res.affectedFiles} 个文件的自动标签`)
+      else notify('没有需要变更的标签')
+      await onChanged()
+      return res
+    } catch (e) { const m = errText(e); setErr(m); notify(m, 'error'); return null } finally { setBusy('') }
+  }
+
+  const saveEdit = async (row) => {
+    const to = editName.trim()
+    if (!to) { setErr('请输入新的标签名'); return }
+    if (to === row.name) { setEditing(''); setEditName(''); return }
+    if (agg.some((r) => r.key === to.toLowerCase())) { setErr(`已存在标签「${to}」，请使用「合并」`); return }
+    const res = await runOp({ type: 'renameTag', from: row.name, to })
+    if (res) { setEditing(''); setEditName('') }
+  }
+  const saveMerge = async (row) => {
+    if (!mergeTo) { setErr('请选择要合并到的目标标签'); return }
+    const res = await runOp({ type: 'mergeTags', from: [row.name], to: mergeTo })
+    if (res) { setMerging(''); setMergeTo('') }
+  }
+  const removeTag = async (row) => {
+    const res = await runOp({ type: 'deleteTag', name: row.name })
+    if (res) setDeleting('')
+  }
+  const normalizeAll = async () => {
+    clearRows()
+    await runOp({ type: 'normalize' })
+  }
+
+  const opBusy = busy === 'op'
+  const mergeOptions = (row) => [{ value: '', label: '选择目标标签…' }].concat(
+    agg.filter((r) => r.key !== row.key).map((r) => ({ value: r.name, label: r.name })))
+
+  return h(Modal, {
+    title: '整理自动标签', onClose, width: 660,
+    footer: h(React.Fragment, null,
+      h(Btn, { size: 'sm', disabled: opBusy || !agg.length, onClick: normalizeAll, title: '统一空白、全半角、大小写与内置同义标签，并去重' }, '一键规范化'),
+      h('span', { className: 'dc-grow' }),
+      h(Btn, { onClick: onClose }, '关闭'),
+    ),
+  },
+  h('div', { className: 'dc-col', style: { gap: 10 } },
+    h('div', { className: 'dc-hint' },
+      `共 ${agg.length} 个自动标签，来自 ${files.length} 个媒体文件。自动标签由站点原始标签生成：改名或合并会改写所有文件上的同名标签，删除会从所有文件上移除该标签。`),
+    err ? h(Notice, { tone: 'error' }, err) : null,
+    agg.length
+      ? h('div', { className: 'dc-col', style: { gap: 2, maxHeight: 380, overflow: 'auto' } },
+        agg.map((row) => h('div', { key: row.key, className: 'dc-row', style: { gap: 8, alignItems: 'center', padding: '4px 0' } },
+          editing === row.key
+            ? h(React.Fragment, null,
+              h('span', { className: 'dc-tag', style: { flex: '0 0 auto' } }, row.name),
+              h('span', { className: 'dc-hint', style: { flex: '0 0 auto' } }, '→'),
+              h('input', {
+                className: 'dc-input', style: { width: 170 }, maxLength: 40, value: editName, placeholder: '新的标签名',
+                onChange: (e) => setEditName(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter') saveEdit(row) },
+              }),
+              h(Btn, { size: 'sm', variant: 'primary', disabled: opBusy, onClick: () => saveEdit(row) }, '保存'),
+              h(Btn, { size: 'sm', onClick: () => { setEditing(''); setEditName(''); setErr('') } }, '取消'))
+            : merging === row.key
+              ? h(React.Fragment, null,
+                h('span', { className: 'dc-tag', style: { flex: '0 0 auto' } }, row.name),
+                h('span', { className: 'dc-hint', style: { flex: '0 0 auto' } }, '→'),
+                h(Select, { value: mergeTo, style: { width: 170 }, options: mergeOptions(row), onChange: setMergeTo }),
+                h(Btn, { size: 'sm', variant: 'primary', disabled: opBusy || !mergeTo, onClick: () => saveMerge(row) }, '合并'),
+                h(Btn, { size: 'sm', onClick: () => { setMerging(''); setMergeTo(''); setErr('') } }, '取消'))
+              : deleting === row.key
+                ? h(React.Fragment, null,
+                  h('span', { className: 'dc-file-name', style: { flex: '1 1 auto' } }, `从所有文件移除「${row.name}」？`),
+                  h(Btn, { size: 'sm', variant: 'danger', disabled: opBusy, onClick: () => removeTag(row) }, '确认删除'),
+                  h(Btn, { size: 'sm', onClick: () => { setDeleting(''); setErr('') } }, '取消'))
+                : h(React.Fragment, null,
+                  h('span', { className: 'dc-tag', style: { flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: row.name }, row.name),
+                  h('span', { className: 'dc-hint', style: { flex: '0 0 auto' } }, `${row.count} 个文件`),
+                  h(Btn, { size: 'sm', onClick: () => { setEditing(row.key); setEditName(row.name); setMerging(''); setDeleting(''); setErr('') }, disabled: opBusy }, '改名'),
+                  h(Btn, { size: 'sm', onClick: () => { setMerging(row.key); setMergeTo(''); setEditing(''); setDeleting(''); setErr('') }, disabled: opBusy }, '合并'),
+                  h(Btn, { size: 'sm', variant: 'ghost', onClick: () => { setDeleting(row.key); setEditing(''); setMerging(''); setErr('') }, disabled: opBusy }, '删除')))))
+      : h('div', { className: 'dc-empty' }, '当前没有自动标签可整理。先在资源管理中点击「一键打标」，或先下载带标签的视频。')),
+  )
+}
+
 export function FilesPage({ notify, filesTick }) {
   const [filter, setFilter] = React.useState('all')
   const [data, setData] = React.useState(null)
@@ -83,6 +193,7 @@ export function FilesPage({ notify, filesTick }) {
   const [removing, setRemoving] = React.useState(null)
   const [deleting, setDeleting] = React.useState(false)
   const [showCloud, setShowCloud] = React.useState(false)
+  const [showTagTool, setShowTagTool] = React.useState(false)
   const dataRef = React.useRef(null)
   dataRef.current = data
 
@@ -166,6 +277,7 @@ export function FilesPage({ notify, filesTick }) {
         h(Btn, { size: 'sm', onClick: () => copy(root, '目录'), disabled: !root || copying }, '复制目录'),
         h(Btn, { size: 'sm', onClick: openRoot, disabled: !root }, '打开目录'),
         h(Btn, { size: 'sm', onClick: () => setShowCloud(true), disabled: !data }, '云视频'),
+        h(Btn, { size: 'sm', onClick: () => setShowTagTool(true), disabled: !data || loading }, '整理标签'),
         h(Btn, { size: 'sm', onClick: tagAll, disabled: tagging || loading }, tagging ? h(Spinner, { label: '打标中' }) : '一键打标'),
         h(Btn, { size: 'sm', onClick: () => load() , disabled: loading }, loading ? '刷新中…' : '刷新')),
       h('div', { className: 'dc-row', style: { marginTop: 10 } },
@@ -197,5 +309,6 @@ export function FilesPage({ notify, filesTick }) {
       h('div', { className: 'dc-hint', style: { wordBreak: 'break-all' } }, removing.path || removing.name),
       h('div', { className: 'dc-hint' }, '文件会被移动到系统回收站，可稍后恢复。')))
       : null,
+    showTagTool ? h(AutoTagDialog, { files, notify, onClose: () => setShowTagTool(false), onChanged: () => load(true) }) : null,
     showCloud ? h(CloudVideoDialog, { notify, onClose: () => setShowCloud(false) }) : null)
 }

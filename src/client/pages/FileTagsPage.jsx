@@ -88,6 +88,8 @@ export function FileTagsPage({ notify }) {
   const [editingId, setEditingId] = React.useState(null)
   const [editName, setEditName] = React.useState('')
   const [delTag, setDelTag] = React.useState(null)
+  const [mergeFrom, setMergeFrom] = React.useState(null)
+  const [mergeTarget, setMergeTarget] = React.useState('')
   const [attachId, setAttachId] = React.useState('')
   const [err, setErr] = React.useState('')
   const [confirmReset, setConfirmReset] = React.useState(false)
@@ -194,6 +196,14 @@ export function FileTagsPage({ notify }) {
     const r = await mutate({ type: 'deleteTag', id: t.id })
     if (r) { setDelTag(null); notify(`已删除标签「${t.name}」及其全部分配`) }
   }
+  const openMerge = (t) => { setMergeFrom(t); setMergeTarget(''); setEditingId(null); setDelTag(null) }
+  const doMerge = async () => {
+    if (!mergeFrom || !mergeTarget) return notify('请选择目标标签', 'error')
+    const src = mergeFrom
+    const tgt = liveTags.find((x) => x.id === mergeTarget)
+    const r = await mutate({ type: 'mergeTags', targetId: mergeTarget, sourceIds: [src.id] })
+    if (r) { setMergeFrom(null); setMergeTarget(''); notify(`已把「${src.name}」合并到「${tgt ? tgt.name : '目标标签'}」`) }
+  }
   const attachTag = async (t) => {
     if (!target || !t) return notify('请先选择目标并选择标签', 'error')
     const r = await mutate({ type: 'attachTag', target, tagId: t.id })
@@ -289,6 +299,7 @@ export function FileTagsPage({ notify }) {
             h('span', { className: 'dc-hint' }, t.color),
             h('input', { type: 'color', value: t.color, title: '修改颜色', onChange: (e) => { recolorTag(t, e.target.value) }, style: { width: 32, height: 26, padding: 1, borderRadius: 5, border: '1px solid var(--dsw-alias-border-l2, #3a3a3a)', background: 'transparent', cursor: 'pointer' } }),
             editingId === t.id ? null : h(Btn, { size: 'sm', onClick: () => { setEditingId(t.id); setEditName(t.name) }, disabled: busy === 'mutate' }, '改名'),
+            editingId === t.id ? null : h(Btn, { size: 'sm', onClick: () => openMerge(t), disabled: busy === 'mutate' || liveTags.length < 2, title: '把此标签合并到另一个标签' }, '合并'),
             h(Btn, { size: 'sm', variant: 'danger', onClick: () => setDelTag(t), disabled: busy === 'mutate' }, '删除'),
           )))
         : h('div', { className: 'dc-empty' }, '还没有标签。先在上面创建一个，然后选择文件或目录给它附加标签。'),
@@ -348,6 +359,21 @@ export function FileTagsPage({ notify }) {
       onClose: () => setTargetOpen(false),
       onPick: (t) => { setTarget(t); setAttachId('') },
     }) : null,
+    mergeFrom ? h(Modal, {
+      title: `合并标签「${mergeFrom.name}」`, onClose: () => setMergeFrom(null), width: 480,
+      footer: h(React.Fragment, null,
+        h(Btn, { onClick: () => setMergeFrom(null) }, '取消'),
+        h(Btn, { variant: 'primary', disabled: busy === 'mutate' || !mergeTarget, onClick: doMerge }, busy === 'mutate' ? h(Spinner, { label: '合并中…' }) : '确认合并'),
+      ),
+    }, h('div', { className: 'dc-col', style: { gap: 10 } },
+      h('div', null, `把「${mergeFrom.name}」上的所有文件/目录分配改挂到目标标签，然后删除「${mergeFrom.name}」。目标标签上已有的相同分配不会重复。`),
+      h(Select, {
+        value: mergeTarget,
+        options: [{ value: '', label: '选择目标标签…' }].concat(liveTags.filter((x) => x.id !== mergeFrom.id).map((x) => ({ value: x.id, label: x.name }))),
+        style: { width: 260 }, onChange: setMergeTarget,
+      }),
+      h('div', { className: 'dc-hint' }, '合并会写入共享标签库并同步到其它电脑，不可撤销。'),
+    )) : null,
     delTag ? h(Modal, {
       title: `删除标签「${delTag.name}」？`, onClose: () => setDelTag(null), width: 440,
       footer: h(React.Fragment, null,

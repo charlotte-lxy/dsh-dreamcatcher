@@ -16,6 +16,50 @@ export function isMediaFile(name) {
   return MEDIA_EXTENSIONS.includes(ext)
 }
 
+// 自动标签规范化：去首尾空白、折叠连续空白、全半角统一（NFKC）、剥离控制字符、最长 40 字
+export const TAG_NAME_MAX = 40
+
+// 自动标签同义映射表：key 为规范化小写名，value 为规范显示名。
+// 只收录语义确定、合并后不会丢失信息的同义词；新增规则在此追加（value 不再链式映射）。
+export const TAG_ALIASES = {
+  '中字': '中文字幕',
+}
+
+export function cleanTagName(raw) {
+  let s = String(raw == null ? '' : raw)
+  try { s = s.normalize('NFKC') } catch { /* 保留原样 */ }
+  s = s.replace(/[\u0000-\u001f\u007f]/g, '').trim().replace(/\s+/g, ' ')
+  return s.slice(0, TAG_NAME_MAX)
+}
+
+// 规范显示名：先按 cleanTagName 清理，再查同义映射表
+export function canonicalTagName(raw) {
+  const s = cleanTagName(raw)
+  if (!s) return ''
+  const alias = TAG_ALIASES[s.toLowerCase()]
+  return alias || s
+}
+
+// 规范键：同义、大小写、全半角、空白差异都归到同一个键
+export function canonicalTagKey(name) {
+  return canonicalTagName(name).toLowerCase()
+}
+
+// 规范化并去重（规范键相同视为同一标签，保留首次出现的显示写法）
+export function normalizeTagNames(list) {
+  const out = []
+  const seen = new Set()
+  for (const t of list || []) {
+    const name = canonicalTagName(t)
+    if (!name) continue
+    const key = name.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(name)
+  }
+  return out
+}
+
 // 按文件名识别站点与 ID：[BV...]、[11位YouTube ID]、[3~10位数字 Hanime ID]
 export function detectMedia(name) {
   const base = path.basename(String(name || ''))
@@ -55,7 +99,7 @@ export function saveTagStore(paths, store) {
 
 export function tagsForFile(store, filePath) {
   const entry = store[path.resolve(String(filePath))]
-  return entry && Array.isArray(entry.tags) ? entry.tags : []
+  return entry && Array.isArray(entry.tags) ? normalizeTagNames(entry.tags) : []
 }
 
 export function removeFileTag(store, filePath) {
@@ -165,7 +209,7 @@ export async function tagAll(opts = {}) {
     }
     result.targets += 1
     try {
-      const tags = uniq(await fetchTagsFor(media.site, media.id, { paths, settings, proxy: opts.proxy }))
+      const tags = normalizeTagNames(await fetchTagsFor(media.site, media.id, { paths, settings, proxy: opts.proxy }))
       store[key] = { site: media.site, id: media.id, tags, fetchedAt: Date.now() }
       if (tags.length) result.tagged += 1
       else result.empty += 1
@@ -177,6 +221,127 @@ export async function tagAll(opts = {}) {
   }
   if (JSON.stringify(store) !== changedBefore) saveTagStore(paths, store)
   return { result, store }
+}
+
+/* ---------------- 自动标签治理（改名 / 合并 / 删除 / 规范化） ---------------- */
+
+function storeHasTagKey(store, key) {
+  for (const v of Object.values(store)) {
+    if (!v || !Array.isArray(v.tags)) continue
+    for (const t of v.tags) {
+      if (typeof t === 'string' && canonicalTagKey(t) === key) return true
+    }
+  }
+  return false
+}
+
+// 把 tags 中规范键落在 matchKeys 的项改写为 toName，并与已有的 toName 去重。
+// 没有任何命中时返回 null（表示该条目保持不变）。
+function replaceTagNames(tags, matchKeys, toName) {
+  const toKey = canonicalTagKey(toName)
+  const out = []
+  const seen = new Set()
+  let hit = false
+  for (const t of tags) {
+    const k = canonicalTagKey(t)
+    let name = t
+    if (matchKeys.has(k)) { name = toName; hit = true }
+    const nk = canonicalTagKey(name)
+    if (seen.has(nk)) {
+      if (matchKeys.has(k) || nk === toKey) hit = true
+      continue
+    }
+    seen.add(nk)
+    out.push(name)
+  }
+  return hit ? out : null
+}
+
+/**
+ * 在自动标签存储 { 文件路径: { tags: string[], ... } } 上应用一个治理操作，返回新存储（不修改入参）。
+ * 支持：
+ *   { type: 'renameTag', from, to }        全库改名；目标名已存在时报错并提示改用合并
+ *   { type: 'mergeTags', from: string[], to } 把多个标签并入目标名（已存在则去重）
+ *   { type: 'deleteTag', name }            从所有文件移除该标签
+ *   { type: 'normalize' }                  按规范化规则统一写法并去重
+ * 返回 { store, changed, affectedFiles, result }。
+ */
+export function applyAutoTagOp(store, op) {
+  const o = op && typeof op === 'object' && !Array.isArray(op) ? op : {}
+  const type = String(o.type || '')
+  const src = store && typeof store === 'object' && !Array.isArray(store) ? store : {}
+  const base = normalizeTagStore(JSON.parse(JSON.stringify(src)))
+  let next = {}
+  let affectedFiles = 0
+  const result = { type, affectedFiles: 0 }
+
+  if (type === 'renameTag') {
+    const fromName = canonicalTagName(o.from)
+    const toName = canonicalTagName(o.to)
+    if (!fromName) throw new Error('原标签名不能为空')
+    if (!toName) throw new Error('新标签名不能为空')
+    const fromKey = fromName.toLowerCase()
+    const toKey = toName.toLowerCase()
+    if (fromKey !== toKey && storeHasTagKey(base, toKey)) throw new Error(`已存在标签「${toName}」，请改用合并`)
+    for (const [k, v] of Object.entries(base)) {
+      const replaced = replaceTagNames(Array.isArray(v.tags) ? v.tags : [], new Set([fromKey]), toName)
+      if (replaced) { next[k] = { ...v, tags: replaced }; affectedFiles++ }
+      else next[k] = v
+    }
+    result.from = fromName
+    result.to = toName
+  } else if (type === 'mergeTags') {
+    const toName = canonicalTagName(o.to)
+    if (!toName) throw new Error('目标标签名不能为空')
+    const toKey = toName.toLowerCase()
+    const rawFrom = Array.isArray(o.from) ? o.from : (o.from === undefined || o.from === null ? [] : [o.from])
+    const keys = new Set()
+    for (const f of rawFrom) {
+      const k = canonicalTagKey(f)
+      if (k && k !== toKey) keys.add(k)
+    }
+    if (!keys.size) throw new Error('请至少选择一个要合并的源标签')
+    // 目标自身也统一成 toName 的写法
+    keys.add(toKey)
+    for (const [k, v] of Object.entries(base)) {
+      const replaced = replaceTagNames(Array.isArray(v.tags) ? v.tags : [], keys, toName)
+      if (replaced) { next[k] = { ...v, tags: replaced }; affectedFiles++ }
+      else next[k] = v
+    }
+    result.from = [...keys].filter((k) => k !== toKey)
+    result.to = toName
+  } else if (type === 'deleteTag') {
+    const name = canonicalTagName(o.name)
+    if (!name) throw new Error('标签名不能为空')
+    const key = name.toLowerCase()
+    for (const [k, v] of Object.entries(base)) {
+      const tags = Array.isArray(v.tags) ? v.tags : []
+      const out = tags.filter((t) => canonicalTagKey(t) !== key)
+      if (out.length !== tags.length) { next[k] = { ...v, tags: out }; affectedFiles++ }
+      else next[k] = v
+    }
+    result.name = name
+  } else if (type === 'normalize') {
+    for (const [k, v] of Object.entries(base)) {
+      const tags = Array.isArray(v.tags) ? v.tags : []
+      const out = normalizeTagNames(tags)
+      if (JSON.stringify(out) !== JSON.stringify(tags)) { next[k] = { ...v, tags: out }; affectedFiles++ }
+      else next[k] = v
+    }
+  } else {
+    throw new Error('未知的自动标签操作')
+  }
+
+  result.affectedFiles = affectedFiles
+  return { store: affectedFiles > 0 ? next : base, changed: affectedFiles > 0, affectedFiles, result }
+}
+
+// 读取 tags.json、应用治理操作并在有变化时写回；返回变更摘要（不含完整 store）
+export function runAutoTagOp(paths, op) {
+  const store = loadTagStore(paths)
+  const out = applyAutoTagOp(store, op)
+  if (out.changed) saveTagStore(paths, out.store)
+  return { changed: out.changed, affectedFiles: out.affectedFiles, result: out.result }
 }
 
 // 供 files.js 复用的扫描器（避免循环依赖，独立实现最小版）

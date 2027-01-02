@@ -164,6 +164,44 @@ assert.notEqual(s7.tags[s7.tags.length - 1].id, tag2.id, '重建标签使用新 
 assert.throws(() => applyOperation(s7, { type: 'bogus' }, A, T0 + 14000), /未知的标签操作/)
 ok('deleteTag：墓碑+级联、幂等、删除后同名可重建、未知操作报错')
 
+// mergeTags：把多个源标签合并到目标标签
+let mg = applyOperation(s0, { type: 'createTag', name: '中文字幕', color: '#112233' }, A, T0)
+const mgTarget = mg.tags[0].id
+mg = applyOperation(mg, { type: 'createTag', name: '中字', color: '#445566' }, A, T0 + 100)
+const mgSrc1 = mg.tags[1].id
+mg = applyOperation(mg, { type: 'createTag', name: '字幕', color: '#778899' }, A, T0 + 200)
+const mgSrc2 = mg.tags[2].id
+const mgF1 = { kind: 'file', path: '/volume1/影音库/m1.mp4' }
+const mgF2 = { kind: 'file', path: '/volume1/影音库/m2.mp4' }
+mg = applyOperation(mg, { type: 'attachTag', tagId: mgSrc1, target: mgF1 }, A, T0 + 300)
+mg = applyOperation(mg, { type: 'attachTag', tagId: mgSrc1, target: mgF2 }, A, T0 + 400)
+mg = applyOperation(mg, { type: 'attachTag', tagId: mgTarget, target: mgF1 }, A, T0 + 500)
+mg = applyOperation(mg, { type: 'attachTag', tagId: mgSrc2, target: { kind: 'directory', path: '/volume1/影音库/子目录' } }, A, T0 + 600)
+const mgRev = mg.revision
+const mgMerged = applyOperation(mg, { type: 'mergeTags', targetId: mgTarget, sourceIds: [mgSrc1, mgSrc2] }, B, T0 + 700)
+assert.equal(mgMerged.revision, mgRev + 1)
+assert.equal(mgMerged.tags.find((t) => t.id === mgTarget).name, '中文字幕')
+assert.equal(mgMerged.tags.find((t) => t.id === mgTarget).deletedAt, null)
+assert.ok(mgMerged.tags.find((t) => t.id === mgSrc1).deletedAt)
+assert.equal(mgMerged.tags.find((t) => t.id === mgSrc1).mergedInto, mgTarget)
+assert.ok(mgMerged.tags.find((t) => t.id === mgSrc2).deletedAt)
+assert.equal(mgMerged.tags.find((t) => t.id === mgSrc2).mergedInto, mgTarget)
+const mgLive = mgMerged.assignments.filter((a) => !a.deletedAt)
+assert.equal(mgLive.filter((a) => a.tagId === mgTarget && a.target.kind === 'file' && a.target.path === mgF1.path).length, 1, '目标已有同一分配时不重复')
+assert.equal(mgLive.filter((a) => a.tagId === mgSrc1).length, 0, '源标签不再有活动分配')
+assert.equal(mgLive.filter((a) => a.tagId === mgTarget && a.target.kind === 'file' && a.target.path === mgF2.path).length, 1, '其余文件分配改挂到目标')
+assert.equal(mgLive.filter((a) => a.tagId === mgTarget && a.target.kind === 'directory').length, 1, '目录分配同样改挂')
+assert.equal(validateStore(mgMerged).length, 0)
+assert.equal(applyOperation(mgMerged, { type: 'mergeTags', targetId: mgTarget, sourceIds: [mgSrc1, mgSrc2] }, B, T0 + 800), mgMerged, '重放同一次合并返回原引用')
+assert.equal(applyOperation(mgMerged, { type: 'mergeTags', targetId: mgTarget, sourceIds: [mgSrc1] }, B, T0 + 900), mgMerged, '只重放已合并的源也返回原引用')
+assert.throws(() => applyOperation(mgMerged, { type: 'mergeTags', targetId: mgTarget, sourceIds: [mgTarget] }, B, T0 + 1000), /源标签不能与目标标签相同/)
+assert.throws(() => applyOperation(mgMerged, { type: 'mergeTags', targetId: 'tag_missing', sourceIds: [mgSrc1] }, B, T0 + 1100), /目标标签不存在或已删除/)
+assert.throws(() => applyOperation(mgMerged, { type: 'mergeTags', targetId: mgTarget, sourceIds: ['tag_missing'] }, B, T0 + 1200), /源标签不存在/)
+assert.throws(() => applyOperation(mgMerged, { type: 'mergeTags', targetId: mgTarget, sourceIds: [] }, B, T0 + 1300), /请至少选择一个要合并的源标签/)
+const mgRebuilt = applyOperation(mgMerged, { type: 'createTag', name: '中字', color: '#445566' }, B, T0 + 1400)
+assert.equal(mgRebuilt.tags.filter((t) => !t.deletedAt && t.name === '中字').length, 1)
+ok('mergeTags：分配改挂+去重、源标签墓碑并记录 mergedInto、重放幂等、校验错误')
+
 // canonicalJson 键序无关
 assert.equal(canonicalJson({ b: 1, a: { y: 2, x: 1 } }), canonicalJson({ a: { x: 1, y: 2 }, b: 1 }))
 assert.notEqual(canonicalJson({ a: 1 }), canonicalJson({ a: 2 }))
