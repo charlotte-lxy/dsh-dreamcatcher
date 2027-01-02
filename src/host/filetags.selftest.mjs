@@ -588,6 +588,72 @@ assert.ok(autoSynced, '配置 5 秒间隔后，应自动拉取到远端新增的
 ok('自动同步间隔：按配置的秒数定时拉取远端更新')
 svcAuto.dispose()
 
+/* ---------------- 10. 标签群组 ---------------- */
+let g = emptyStore()
+g = applyOperation(g, { type: 'createTag', name: '标签甲', color: '#4f8cff' }, A, T0 + 20000)
+g = applyOperation(g, { type: 'createTag', name: '标签乙', color: '#22c55e' }, A, T0 + 20001)
+g = applyOperation(g, { type: 'createTag', name: '标签丙', color: '#f59e0b' }, A, T0 + 20002)
+const gIdA = g.tags[0].id
+const gIdB = g.tags[1].id
+const gIdC = g.tags[2].id
+
+const g1 = applyOperation(g, { type: 'createTagGroup', name: '  精选  ' }, A, T0 + 20010)
+assert.ok(Array.isArray(g1.tagGroups) && g1.tagGroups.length === 1)
+const grp = g1.tagGroups[0]
+assert.equal(grp.name, '精选')
+assert.ok(grp.id)
+assert.equal(grp.deletedAt, null)
+assert.equal(validateStore(g1).length, 0)
+assert.throws(() => applyOperation(g1, { type: 'createTagGroup', name: '精选' }, B, T0 + 20011), /同名标签群组/)
+assert.equal(applyOperation(g1, { type: 'createTagGroup', name: '精选' }, B, T0 + 20011, { replay: true }), g1, 'replay 同名群组幂等')
+assert.throws(() => applyOperation(g1, { type: 'createTagGroup', name: '   ' }, B, T0 + 20012), /名称不能为空/)
+ok('createTagGroup：名称去空格、活群组内重名拒绝、replay 幂等')
+
+const gRenamed = applyOperation(g1, { type: 'updateTagGroup', id: grp.id, name: '收藏' }, B, T0 + 20020)
+assert.equal(gRenamed.tagGroups[0].name, '收藏')
+assert.equal(applyOperation(gRenamed, { type: 'updateTagGroup', id: grp.id, name: '收藏' }, B, T0 + 20021), gRenamed, '同名幂等')
+assert.throws(() => applyOperation(g1, { type: 'updateTagGroup', id: grp.id, name: ' ' }, B, T0 + 20022), /名称不能为空/)
+assert.throws(() => applyOperation(g1, { type: 'updateTagGroup', id: 'grp_nope', name: 'x' }, B, T0 + 20023), /不存在或已删除/)
+ok('updateTagGroup：改名生效、同名幂等、空名/不存在拒绝')
+
+const gGrouped = applyOperation(gRenamed, { type: 'setTagGroup', groupId: grp.id, tagIds: [gIdA, gIdB] }, B, T0 + 20030)
+assert.equal(gGrouped.tags[0].groupId, grp.id)
+assert.equal(gGrouped.tags[1].groupId, grp.id)
+assert.ok(!gGrouped.tags[2].groupId, '未选中的标签仍不在任何群组')
+assert.equal(validateStore(gGrouped).length, 0)
+assert.equal(applyOperation(gGrouped, { type: 'setTagGroup', groupId: grp.id, tagIds: [gIdA, gIdB] }, B, T0 + 20031), gGrouped, '已在该群组时幂等')
+
+const gTwo = applyOperation(gGrouped, { type: 'createTagGroup', name: '待看' }, B, T0 + 20040)
+const grp2 = gTwo.tagGroups.find((x) => x.name === '待看')
+assert.ok(grp2)
+const gMoved = applyOperation(gTwo, { type: 'setTagGroup', groupId: grp2.id, tagIds: [gIdA] }, B, T0 + 20041)
+assert.equal(gMoved.tags.find((t) => t.id === gIdA).groupId, grp2.id, '单归属：移动到新群组')
+assert.equal(gMoved.tags.find((t) => t.id === gIdB).groupId, grp.id)
+const gOut = applyOperation(gMoved, { type: 'setTagGroup', groupId: null, tagIds: [gIdB] }, B, T0 + 20042)
+assert.equal(gOut.tags.find((t) => t.id === gIdB).groupId, null, '移出群组')
+assert.throws(() => applyOperation(gRenamed, { type: 'setTagGroup', groupId: grp.id, tagIds: [] }, B, T0 + 20043), /至少选择一个标签/)
+assert.throws(() => applyOperation(gRenamed, { type: 'setTagGroup', groupId: 'grp_nope', tagIds: [gIdA] }, B, T0 + 20044), /群组不存在或已删除/)
+ok('setTagGroup：批量归组、单归属移动、移出群组、空选择与不存在群组拒绝')
+
+const gDel = applyOperation(gTwo, { type: 'deleteTagGroup', id: grp.id }, B, T0 + 20050)
+assert.ok(gDel.tagGroups.find((x) => x.id === grp.id).deletedAt, '群组软删')
+assert.equal(gDel.tags.find((t) => t.id === gIdA).groupId, null, '删除群组后标签保留但变为未分组')
+assert.equal(gDel.tags.find((t) => t.id === gIdB).groupId, null)
+assert.equal(gDel.tags.length, 3)
+assert.equal(validateStore(gDel).length, 0)
+assert.equal(applyOperation(gDel, { type: 'deleteTagGroup', id: grp.id }, B, T0 + 20051, { replay: true }), gDel, '已删除群组的 replay 幂等')
+assert.throws(() => applyOperation(gDel, { type: 'setTagGroup', groupId: grp.id, tagIds: [gIdA] }, B, T0 + 20052), /群组不存在或已删除/)
+ok('deleteTagGroup：群组软删、成员标签变为未分组、replay 幂等、不能再归入已删群组')
+
+const gLegacy = { ...emptyStore() }
+delete gLegacy.tagGroups
+assert.equal(validateStore(gLegacy).length, 0, '旧库缺 tagGroups 字段校验通过')
+const gLegacyNext = applyOperation(gLegacy, { type: 'createTagGroup', name: '旧库新组' }, A, T0 + 20060)
+assert.ok(Array.isArray(gLegacyNext.tagGroups) && gLegacyNext.tagGroups.length === 1)
+assert.ok(validateStore({ ...g1, tagGroups: [{ id: 'g', name: 'x', createdAt: '2027-01-01T00:00:00.000Z', createdBy: 'x' }, { id: 'g', name: 'y', createdAt: '2027-01-01T00:00:00.000Z', createdBy: 'x' }] }).some((m) => /id 重复/.test(m)))
+assert.ok(validateStore({ ...g1, tags: [...g1.tags, { id: 'tag_z', name: '悬空', color: '#4f8cff', createdAt: '2027-01-01T00:00:00.000Z', createdBy: 'x', groupId: 'grp_missing' }] }).some((m) => /不存在的标签群组/.test(m)))
+ok('标签群组：旧版库缺 tagGroups 字段兼容；重复群组 id、悬空标签引用判损坏')
+
 // 清理临时目录
 try { fs.rmSync(tmpHome, { recursive: true, force: true }) } catch { /* ignore */ }
 clearInterval(keepAlive)

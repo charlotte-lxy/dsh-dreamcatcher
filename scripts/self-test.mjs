@@ -7,7 +7,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const pkg = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
 
 assert.equal(pkg.name, "dsh-dreamcatcher");
-assert.equal(pkg.version, "0.2.20");
+assert.equal(pkg.version, "0.2.21");
 assert.equal(pkg.private, false);
 assert.equal(pkg.type, "module");
 assert.equal(pkg.dsh.bundle.patch, "./cordis.patch.yml");

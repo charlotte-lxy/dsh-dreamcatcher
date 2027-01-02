@@ -3756,85 +3756,6 @@ var __dshDreamCatcherClient = (() => {
   function Dot({ color, size = 10 }) {
     return h9("span", { style: { display: "inline-block", width: size, height: size, borderRadius: "50%", background: color || DEFAULT_COLOR, flex: "0 0 auto" } });
   }
-  function TargetPicker({ initialPath, onPick, onClose }) {
-    const [data, setData] = React9.useState({ path: initialPath || "/volume1", dirs: [], files: [] });
-    const [loading, setLoading] = React9.useState(false);
-    const [err, setErr] = React9.useState("");
-    const load = React9.useCallback(async (p) => {
-      setLoading(true);
-      setErr("");
-      try {
-        const res = await rpc("ugreen:listDir", { path: p });
-        setData({ path: res && res.path || p, dirs: res && res.dirs || [], files: res && res.files || [] });
-      } catch (e) {
-        setErr(errText(e));
-      } finally {
-        setLoading(false);
-      }
-    }, []);
-    React9.useEffect(() => {
-      load(initialPath || "/volume1");
-    }, [initialPath, load]);
-    const parentOf2 = (p) => {
-      const parts = String(p || "").split("/").filter(Boolean);
-      if (parts.length <= 1) return "/volume1";
-      return "/" + parts.slice(0, -1).join("/");
-    };
-    const pick = (t) => {
-      onPick(t);
-      onClose && onClose();
-    };
-    const cur = data.path;
-    return h9(
-      Modal,
-      {
-        title: "选择文件或目录（绿联云）",
-        onClose,
-        width: 620,
-        footer: h9(
-          React9.Fragment,
-          null,
-          h9(Btn, { onClick: onClose }, "取消"),
-          h9(Btn, { variant: "primary", disabled: loading || !cur, onClick: () => pick({ kind: "directory", path: cur }) }, "选择当前目录")
-        )
-      },
-      h9(
-        "div",
-        { className: "dc-col", style: { gap: 10 } },
-        h9(
-          "div",
-          { className: "dc-row", style: { gap: 6 } },
-          h9("span", { className: "dc-hint", style: { flex: "1 1 auto", wordBreak: "break-all", fontWeight: 600 } }, cur),
-          h9(Btn, { size: "sm", onClick: () => load(parentOf2(cur)), disabled: loading || cur === "/volume1" }, "上一级")
-        ),
-        h9("div", { className: "dc-hint" }, "点击目录进入；点击文件把该文件作为标签目标；点底部按钮把当前目录作为标签目标。"),
-        err ? h9(Notice, { tone: "error" }, err) : null,
-        loading ? h9("div", { className: "dc-empty" }, h9(Spinner, { label: "正在读取目录…" })) : data.dirs.length || data.files.length ? h9(
-          "div",
-          { className: "dc-col", style: { gap: 2, maxHeight: 340, overflow: "auto" } },
-          data.dirs.map((d) => h9("button", {
-            key: "d:" + (d.path || d.name),
-            type: "button",
-            title: d.path || d.name,
-            style: { textAlign: "left", cursor: "pointer", border: "none", background: "transparent", color: "inherit", padding: "7px 10px", borderRadius: 6, fontSize: 13 },
-            onClick: () => load(d.path || `${cur}/${d.name}`)
-          }, `📁 ${d.name}`)),
-          data.files.map((f) => h9(
-            "button",
-            {
-              key: "f:" + (f.path || f.name),
-              type: "button",
-              title: f.path || f.name,
-              style: { textAlign: "left", cursor: "pointer", border: "none", background: "transparent", color: "inherit", padding: "7px 10px", borderRadius: 6, fontSize: 13, display: "flex", gap: 8 },
-              onClick: () => pick({ kind: "file", path: f.path || `${cur}/${f.name}` })
-            },
-            h9("span", { style: { flex: "1 1 auto", wordBreak: "break-all" } }, `📄 ${f.name}`),
-            h9("span", { className: "dc-hint" }, fmtSize(f.size))
-          ))
-        ) : h9("div", { className: "dc-empty" }, "此目录为空（可把当前目录本身作为标签目标）")
-      )
-    );
-  }
   function FileTagsPage({ notify }) {
     const [st, setSt] = React9.useState(null);
     const [form, setForm] = React9.useState({ enabled: false, dir: "", fileName: "shared-tags.json", syncIntervalSec: 60, deviceName: "" });
@@ -3843,16 +3764,20 @@ var __dshDreamCatcherClient = (() => {
     const [syncing, setSyncing] = React9.useState(false);
     const [busy, setBusy] = React9.useState("");
     const [dirOpen, setDirOpen] = React9.useState(false);
-    const [targetOpen, setTargetOpen] = React9.useState(false);
-    const [target, setTarget] = React9.useState(null);
     const [newName, setNewName] = React9.useState("");
     const [newColor, setNewColor] = React9.useState(DEFAULT_COLOR);
     const [editingId, setEditingId] = React9.useState(null);
     const [editName, setEditName] = React9.useState("");
     const [delTag, setDelTag] = React9.useState(null);
-    const [mergeFrom, setMergeFrom] = React9.useState(null);
-    const [mergeTarget, setMergeTarget] = React9.useState("");
-    const [attachId, setAttachId] = React9.useState("");
+    const [selectedIds, setSelectedIds] = React9.useState([]);
+    const [batchOpen, setBatchOpen] = React9.useState(false);
+    const [batchTarget, setBatchTarget] = React9.useState("");
+    const [batchGroup, setBatchGroup] = React9.useState("");
+    const [batchNewGroup, setBatchNewGroup] = React9.useState("");
+    const [newGroupName, setNewGroupName] = React9.useState("");
+    const [editingGroupId, setEditingGroupId] = React9.useState(null);
+    const [editGroupName, setEditGroupName] = React9.useState("");
+    const [delGroup, setDelGroup] = React9.useState(null);
     const [err, setErr] = React9.useState("");
     const [confirmReset, setConfirmReset] = React9.useState(false);
     const syncForm = React9.useCallback((s) => {
@@ -3880,9 +3805,10 @@ var __dshDreamCatcherClient = (() => {
       return off;
     }, [load]);
     const config = st && st.config || {};
-    const store = st && st.store || { tags: [], assignments: [], revision: 0, deviceNames: {} };
+    const store = st && st.store || { tags: [], assignments: [], ratings: [], tagGroups: [], revision: 0, deviceNames: {} };
     const liveTags = (store.tags || []).filter((t) => !t.deletedAt);
     const liveAssign = (store.assignments || []).filter((a) => !a.deletedAt);
+    const liveGroups = (store.tagGroups || []).filter((g) => !g.deletedAt);
     const tagName = (id) => {
       const t = liveTags.find((x) => x.id === id);
       return t ? t.name : "已删除标签";
@@ -3891,11 +3817,15 @@ var __dshDreamCatcherClient = (() => {
       const t = liveTags.find((x) => x.id === id);
       return t ? t.color : "#94a3b8";
     };
+    const groupName = (id) => {
+      const g = liveGroups.find((x) => x.id === id);
+      return g ? g.name : "";
+    };
     const syncState = st && st.sync && st.sync.state || "idle";
     const corrupt = !!(st && st.corrupt);
-    const targetAssign = target ? liveAssign.filter((a) => a.target && a.target.kind === target.kind && a.target.path === target.path) : [];
-    const attachable = liveTags.filter((t) => !targetAssign.some((a) => a.tagId === t.id));
-    const attachOptions = [{ value: "", label: "选择要附加的标签…" }].concat(attachable.map((t) => ({ value: t.id, label: t.name })));
+    const pickedIds = selectedIds.filter((id) => liveTags.some((t) => t.id === id));
+    const pickedTags = liveTags.filter((t) => pickedIds.includes(t.id));
+    const allSelected = liveTags.length > 0 && pickedIds.length === liveTags.length;
     const run = async (key, fn, okMsg) => {
       setBusy(key);
       try {
@@ -3988,35 +3918,88 @@ var __dshDreamCatcherClient = (() => {
       const r = await mutate({ type: "deleteTag", id: t.id });
       if (r) {
         setDelTag(null);
+        setSelectedIds((ids) => ids.filter((id) => id !== t.id));
         notify(`已删除标签「${t.name}」及其全部分配`);
       }
     };
-    const openMerge = (t) => {
-      setMergeFrom(t);
-      setMergeTarget("");
+    const detach = (a) => mutate({ type: "detachTag", target: a.target, tagId: a.tagId }, "已移除标签");
+    const toggleSelected = (id, on) => setSelectedIds((ids) => on ? ids.includes(id) ? ids : ids.concat(id) : ids.filter((x) => x !== id));
+    const toggleAll = (on) => setSelectedIds(on ? liveTags.map((t) => t.id) : []);
+    const openBatch = () => {
+      if (!pickedIds.length) return notify("先勾选要批量编辑的标签", "error");
+      setBatchTarget("");
+      setBatchGroup("");
+      setBatchNewGroup("");
+      setBatchOpen(true);
       setEditingId(null);
       setDelTag(null);
     };
-    const doMerge = async () => {
-      if (!mergeFrom || !mergeTarget) return notify("请选择目标标签", "error");
-      const src = mergeFrom;
-      const tgt = liveTags.find((x) => x.id === mergeTarget);
-      const r = await mutate({ type: "mergeTags", targetId: mergeTarget, sourceIds: [src.id] });
+    const closeBatch = () => {
+      setBatchOpen(false);
+      setBatchTarget("");
+      setBatchGroup("");
+      setBatchNewGroup("");
+    };
+    const doBatchMerge = async () => {
+      if (pickedIds.length < 2) return notify("至少勾选两个标签才能合并", "error");
+      if (!batchTarget) return notify("请选择合并后保留的标签", "error");
+      const keep = liveTags.find((t) => t.id === batchTarget);
+      const sources = pickedIds.filter((id) => id !== batchTarget);
+      const r = await mutate({ type: "mergeTags", targetId: batchTarget, sourceIds: sources });
       if (r) {
-        setMergeFrom(null);
-        setMergeTarget("");
-        notify(`已把「${src.name}」合并到「${tgt ? tgt.name : "目标标签"}」`);
+        const keepId = batchTarget;
+        closeBatch();
+        setSelectedIds([keepId]);
+        notify(`已把 ${sources.length} 个标签合并到「${keep ? keep.name : "目标标签"}」`);
       }
     };
-    const attachTag = async (t) => {
-      if (!target || !t) return notify("请先选择目标并选择标签", "error");
-      const r = await mutate({ type: "attachTag", target, tagId: t.id });
+    const doBatchGroup = async () => {
+      if (!pickedTags.length) return notify("先勾选要加入群组的标签", "error");
+      const gid = String(batchGroup || "");
+      const g = gid ? liveGroups.find((x) => x.id === gid) : null;
+      if (gid && !g) return notify("目标群组已不存在，请重新选择", "error");
+      const r = await mutate({ type: "setTagGroup", tagIds: pickedIds, groupId: gid || null });
       if (r) {
-        setAttachId("");
-        notify("已附加标签");
+        closeBatch();
+        notify(g ? `已把 ${pickedIds.length} 个标签加入群组「${g.name}」` : `已把 ${pickedIds.length} 个标签移出群组`);
       }
     };
-    const detach = (a) => mutate({ type: "detachTag", target: a.target, tagId: a.tagId }, "已移除标签");
+    const addGroup = async () => {
+      const n = newGroupName.trim();
+      if (!n) return notify("请输入群组名称", "error");
+      const r = await mutate({ type: "createTagGroup", name: n });
+      if (r) {
+        setNewGroupName("");
+        notify(`已创建标签群组「${n}」`);
+      }
+    };
+    const addGroupForBatch = async () => {
+      const n = batchNewGroup.trim();
+      if (!n) return notify("请输入群组名称", "error");
+      const r = await mutate({ type: "createTagGroup", name: n });
+      if (r) {
+        const g = (r.store && r.store.tagGroups || []).find((x) => !x.deletedAt && String(x.name || "").toLowerCase() === n.toLowerCase());
+        setBatchGroup(g ? g.id : "");
+        setBatchNewGroup("");
+        notify(`已创建标签群组「${n}」，已选中它`);
+      }
+    };
+    const renameGroup = async (g) => {
+      const name = editGroupName.trim();
+      if (!name) return notify("请输入群组名称", "error");
+      const r = await mutate({ type: "updateTagGroup", id: g.id, name });
+      if (r) {
+        setEditingGroupId(null);
+        notify(`群组已改名为「${name}」`);
+      }
+    };
+    const removeGroup = async (g) => {
+      const r = await mutate({ type: "deleteTagGroup", id: g.id });
+      if (r) {
+        setDelGroup(null);
+        notify(`已删除群组「${g.name}」，其中的标签已变为未分组`);
+      }
+    };
     if (loading) return h9("div", { className: "dc-page" }, h9("div", { className: "dc-empty" }, h9(Spinner, { label: "正在读取共享文件标签…" })));
     if (err) {
       return h9(
@@ -4027,7 +4010,6 @@ var __dshDreamCatcherClient = (() => {
       );
     }
     if (!st) return h9("div", { className: "dc-page" }, h9(Empty));
-    const attachedTag = attachable.find((t) => t.id === attachId) || null;
     return h9(
       "div",
       { className: "dc-page" },
@@ -4112,12 +4094,20 @@ var __dshDreamCatcherClient = (() => {
           PALETTE.map((c) => h9("button", { key: c, type: "button", title: "选择颜色 " + c, onClick: () => setNewColor(c), style: { width: 20, height: 20, borderRadius: "50%", background: c, border: newColor.toLowerCase() === c ? "2px solid var(--dsw-alias-label-primary, #e5e5e5)" : "1px solid transparent", cursor: "pointer", padding: 0 } }))
         ),
         h9(Divider),
+        h9(
+          "div",
+          { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 } },
+          h9(Checkbox, { checked: allSelected, label: `全选（已选 ${pickedIds.length} / ${liveTags.length}）`, onChange: toggleAll }),
+          h9("span", { className: "dc-grow" }),
+          h9(Btn, { size: "sm", variant: "primary", disabled: busy === "mutate" || !liveTags.length, onClick: openBatch }, "批量编辑")
+        ),
         liveTags.length ? h9(
           "div",
           { className: "dc-col", style: { gap: 4 } },
           liveTags.map((t) => h9(
             "div",
             { key: t.id, className: "dc-row dc-file-row", style: { gap: 8, alignItems: "center" } },
+            h9("input", { type: "checkbox", checked: pickedIds.includes(t.id), title: "选择此标签", onChange: (e) => toggleSelected(t.id, e.target.checked), style: { cursor: "pointer" } }),
             h9(Dot, { color: t.color }),
             editingId === t.id ? h9(
               React9.Fragment,
@@ -4126,6 +4116,7 @@ var __dshDreamCatcherClient = (() => {
               h9(Btn, { size: "sm", variant: "primary", onClick: () => renameTag(t), disabled: busy === "mutate" }, "保存"),
               h9(Btn, { size: "sm", onClick: () => setEditingId(null) }, "取消")
             ) : h9("span", { className: "dc-file-name", style: { flex: "1 1 auto" } }, t.name),
+            t.groupId && groupName(t.groupId) ? h9("span", { className: "dc-tag", title: "所属标签群组" }, groupName(t.groupId)) : null,
             h9("span", { className: "dc-hint" }, t.color),
             h9("input", { type: "color", value: t.color, title: "修改颜色", onChange: (e) => {
               recolorTag(t, e.target.value);
@@ -4134,55 +4125,44 @@ var __dshDreamCatcherClient = (() => {
               setEditingId(t.id);
               setEditName(t.name);
             }, disabled: busy === "mutate" }, "改名"),
-            editingId === t.id ? null : h9(Btn, { size: "sm", onClick: () => openMerge(t), disabled: busy === "mutate" || liveTags.length < 2, title: "把此标签合并到另一个标签" }, "合并"),
             h9(Btn, { size: "sm", variant: "danger", onClick: () => setDelTag(t), disabled: busy === "mutate" }, "删除")
           ))
-        ) : h9("div", { className: "dc-empty" }, "还没有标签。先在上面创建一个，然后选择文件或目录给它附加标签。")
+        ) : h9("div", { className: "dc-empty" }, "还没有标签。先在上面创建一个，然后在云文件页给文件或目录打标签。")
       ),
       h9(
         "div",
         { className: "dc-card" },
-        h9("div", { className: "dc-card-head" }, h9("div", { className: "dc-h3" }, "给文件 / 目录打标签")),
+        h9("div", { className: "dc-card-head" }, h9("div", { className: "dc-h3" }, `标签群组（${liveGroups.length}）`)),
+        h9("div", { className: "dc-hint" }, "标签群组是标签的单层分组：一个标签最多属于一个群组；删除群组不会删除标签，只会把标签变为未分组。"),
         h9(
           "div",
-          { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center" } },
-          h9(
-            "span",
-            { className: "dc-hint", style: { flex: "1 1 auto", wordBreak: "break-all" } },
-            target ? `${target.kind === "directory" ? "📁 目录" : "📄 文件"}：${target.path}` : "尚未选择目标文件或目录"
-          ),
-          h9(Btn, { size: "sm", onClick: () => setTargetOpen(true) }, "选择文件或目录"),
-          target ? h9(Btn, { size: "sm", onClick: () => {
-            setTarget(null);
-            setAttachId("");
-          } }, "清除选择") : null
+          { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 } },
+          h9("input", { className: "dc-input", style: { flex: "1 1 160px", minWidth: 140 }, placeholder: "新群组名称（最多 40 字）", maxLength: 40, value: newGroupName, onChange: (e) => setNewGroupName(e.target.value), onKeyDown: (e) => {
+            if (e.key === "Enter") addGroup();
+          } }),
+          h9(Btn, { variant: "primary", onClick: addGroup, disabled: busy === "mutate" }, busy === "mutate" ? h9(Spinner, { label: "提交中…" }) : "新建群组")
         ),
-        target ? h9(
-          React9.Fragment,
-          null,
-          h9(
+        liveGroups.length ? h9(
+          "div",
+          { className: "dc-col", style: { gap: 4, marginTop: 8 } },
+          liveGroups.map((g) => h9(
             "div",
-            { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 } },
-            h9("span", { className: "dc-hint" }, "当前标签："),
-            targetAssign.length ? targetAssign.map((a) => h9(
-              "span",
-              { key: a.id, className: "dc-tag", style: { display: "inline-flex", alignItems: "center", gap: 6 } },
-              h9(Dot, { color: tagColor(a.tagId), size: 8 }),
-              tagName(a.tagId),
-              h9("button", { type: "button", title: "移除此标签", onClick: () => detach(a), style: { border: "none", background: "transparent", color: "inherit", cursor: "pointer", padding: 0, fontSize: 12 } }, "✕")
-            )) : h9("span", { className: "dc-hint" }, "（无）")
-          ),
-          h9(
-            "div",
-            { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 } },
-            attachable.length ? h9(
+            { key: g.id, className: "dc-row dc-file-row", style: { gap: 8, alignItems: "center" } },
+            editingGroupId === g.id ? h9(
               React9.Fragment,
               null,
-              h9(Select, { value: attachId, options: attachOptions, style: { width: 220 }, onChange: setAttachId }),
-              h9(Btn, { size: "sm", variant: "primary", disabled: busy === "mutate", onClick: () => attachTag(attachedTag) }, busy === "mutate" ? h9(Spinner, { label: "提交中…" }) : "附加标签")
-            ) : h9("span", { className: "dc-hint" }, liveTags.length ? "所有标签都已附加到此目标。" : "请先创建标签。")
-          )
-        ) : null
+              h9(TextInput, { value: editGroupName, maxLength: 40, style: { width: 180 }, onChange: setEditGroupName }),
+              h9(Btn, { size: "sm", variant: "primary", onClick: () => renameGroup(g), disabled: busy === "mutate" }, "保存"),
+              h9(Btn, { size: "sm", onClick: () => setEditingGroupId(null) }, "取消")
+            ) : h9("span", { className: "dc-file-name", style: { flex: "1 1 auto" } }, g.name),
+            h9("span", { className: "dc-hint" }, `${liveTags.filter((t) => t.groupId === g.id).length} 个标签`),
+            editingGroupId === g.id ? null : h9(Btn, { size: "sm", onClick: () => {
+              setEditingGroupId(g.id);
+              setEditGroupName(g.name);
+            }, disabled: busy === "mutate" }, "改名"),
+            h9(Btn, { size: "sm", variant: "danger", onClick: () => setDelGroup(g), disabled: busy === "mutate" }, "删除")
+          ))
+        ) : h9("div", { className: "dc-empty" }, "还没有标签群组。先在上面创建一个，然后在「批量编辑」里把标签加入群组。")
       ),
       h9(
         "div",
@@ -4210,36 +4190,81 @@ var __dshDreamCatcherClient = (() => {
           setForm({ ...form, dir: p });
         }
       }) : null,
-      targetOpen ? h9(TargetPicker, {
-        initialPath: config.dir && String(config.dir).replace(/\/+$/, "") || "/volume1",
-        onClose: () => setTargetOpen(false),
-        onPick: (t) => {
-          setTarget(t);
-          setAttachId("");
-        }
-      }) : null,
-      mergeFrom ? h9(Modal, {
-        title: `合并标签「${mergeFrom.name}」`,
-        onClose: () => setMergeFrom(null),
-        width: 480,
+      batchOpen ? h9(Modal, {
+        title: `批量编辑（已选 ${pickedIds.length} 个标签）`,
+        onClose: closeBatch,
+        width: 540,
+        footer: h9(React9.Fragment, null, h9(Btn, { onClick: closeBatch }, "关闭"))
+      }, h9(
+        "div",
+        { className: "dc-col", style: { gap: 12 } },
+        h9(
+          "div",
+          { className: "dc-row", style: { gap: 6, flexWrap: "wrap" } },
+          pickedTags.map((t) => h9(
+            "span",
+            { key: t.id, className: "dc-tag", style: { display: "inline-flex", alignItems: "center", gap: 6 } },
+            h9(Dot, { color: t.color, size: 8 }),
+            t.name
+          ))
+        ),
+        h9(Divider),
+        h9(
+          "div",
+          { className: "dc-col", style: { gap: 8 } },
+          h9("div", { className: "dc-h3" }, "合并标签"),
+          h9("div", { className: "dc-hint" }, "从已选标签中指定一个保留：其余标签的文件/目录分配会并入它，然后删除其余标签。目标标签的名称和颜色保持不变；合并不可撤销。"),
+          h9(
+            "div",
+            { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center" } },
+            h9(Select, {
+              value: batchTarget,
+              options: [{ value: "", label: "选择合并后保留的标签…" }].concat(pickedTags.map((t) => ({ value: t.id, label: t.name }))),
+              style: { width: 260 },
+              onChange: setBatchTarget
+            }),
+            h9(Btn, { variant: "primary", disabled: busy === "mutate" || pickedIds.length < 2 || !batchTarget, onClick: doBatchMerge }, busy === "mutate" ? h9(Spinner, { label: "合并中…" }) : `合并其余 ${Math.max(0, pickedIds.length - 1)} 个到它`)
+          ),
+          pickedIds.length < 2 ? h9("div", { className: "dc-hint" }, "合并至少需要勾选两个标签。") : null
+        ),
+        h9(Divider),
+        h9(
+          "div",
+          { className: "dc-col", style: { gap: 8 } },
+          h9("div", { className: "dc-h3" }, "加入标签群组"),
+          h9("div", { className: "dc-hint" }, "标签只能属于一个群组：选择新群组会把已选标签从原群组移到该群组。"),
+          h9(
+            "div",
+            { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center" } },
+            h9(Select, {
+              value: batchGroup,
+              options: [{ value: "", label: "（不分组 / 移出群组）" }].concat(liveGroups.map((g) => ({ value: g.id, label: g.name }))),
+              style: { width: 260 },
+              onChange: setBatchGroup
+            }),
+            h9(Btn, { variant: "primary", disabled: busy === "mutate" || !pickedIds.length, onClick: doBatchGroup }, busy === "mutate" ? h9(Spinner, { label: "提交中…" }) : batchGroup ? "加入所选群组" : "移出群组")
+          ),
+          h9(
+            "div",
+            { className: "dc-row", style: { gap: 8, flexWrap: "wrap", alignItems: "center" } },
+            h9("input", { className: "dc-input", style: { flex: "1 1 160px", minWidth: 140 }, placeholder: "现场新建群组名称（最多 40 字）", maxLength: 40, value: batchNewGroup, onChange: (e) => setBatchNewGroup(e.target.value), onKeyDown: (e) => {
+              if (e.key === "Enter") addGroupForBatch();
+            } }),
+            h9(Btn, { size: "sm", onClick: addGroupForBatch }, "新建并选中")
+          )
+        )
+      )) : null,
+      delGroup ? h9(Modal, {
+        title: `删除标签群组「${delGroup.name}」？`,
+        onClose: () => setDelGroup(null),
+        width: 440,
         footer: h9(
           React9.Fragment,
           null,
-          h9(Btn, { onClick: () => setMergeFrom(null) }, "取消"),
-          h9(Btn, { variant: "primary", disabled: busy === "mutate" || !mergeTarget, onClick: doMerge }, busy === "mutate" ? h9(Spinner, { label: "合并中…" }) : "确认合并")
+          h9(Btn, { onClick: () => setDelGroup(null) }, "取消"),
+          h9(Btn, { variant: "danger", disabled: busy === "mutate", onClick: () => removeGroup(delGroup) }, busy === "mutate" ? h9(Spinner, { label: "删除中…" }) : "确认删除")
         )
-      }, h9(
-        "div",
-        { className: "dc-col", style: { gap: 10 } },
-        h9("div", null, `把「${mergeFrom.name}」上的所有文件/目录分配改挂到目标标签，然后删除「${mergeFrom.name}」。目标标签上已有的相同分配不会重复。`),
-        h9(Select, {
-          value: mergeTarget,
-          options: [{ value: "", label: "选择目标标签…" }].concat(liveTags.filter((x) => x.id !== mergeFrom.id).map((x) => ({ value: x.id, label: x.name }))),
-          style: { width: 260 },
-          onChange: setMergeTarget
-        }),
-        h9("div", { className: "dc-hint" }, "合并会写入共享标签库并同步到其它电脑，不可撤销。")
-      )) : null,
+      }, h9("div", { className: "dc-hint" }, "删除群组不会删除标签：属于该群组的标签会变为未分组，标签的文件/目录分配保持不变。")) : null,
       delTag ? h9(Modal, {
         title: `删除标签「${delTag.name}」？`,
         onClose: () => setDelTag(null),

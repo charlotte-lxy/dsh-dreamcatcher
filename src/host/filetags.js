@@ -84,6 +84,7 @@ export function emptyStore() {
     tags: [],
     assignments: [],
     ratings: [],
+    tagGroups: [],
   }
 }
 
@@ -107,7 +108,28 @@ export function validateStore(obj) {
   if (!Array.isArray(obj.tags)) bad('tags 必须是数组')
   if (!Array.isArray(obj.assignments)) bad('assignments 必须是数组')
   if (obj.ratings !== undefined && !Array.isArray(obj.ratings)) bad('ratings 必须是数组')
+  if (obj.tagGroups !== undefined && !Array.isArray(obj.tagGroups)) bad('tagGroups 必须是数组')
   if (errors.length) return errors
+
+  const groupIds = new Set()
+  const liveGroupNames = new Map()
+  const groups = obj.tagGroups === undefined ? [] : obj.tagGroups
+  for (const g of groups) {
+    if (!isObj(g)) { bad('标签群组项必须是对象'); continue }
+    if (!isNonEmptyStr(g.id)) bad('标签群组缺少 id')
+    else if (groupIds.has(g.id)) bad(`标签群组 id 重复：${g.id}`)
+    else groupIds.add(g.id)
+    if (typeof g.name !== 'string' || !g.name.trim() || g.name.trim().length > NAME_MAX) bad(`标签群组名无效：${String(g.id)}`)
+    if (!isNonEmptyStr(g.createdAt) || Number.isNaN(Date.parse(g.createdAt))) bad(`标签群组 createdAt 无效：${String(g.id)}`)
+    if (!validTimeOrNull(g.updatedAt)) bad(`标签群组 updatedAt 无效：${String(g.id)}`)
+    if (!isNonEmptyStr(g.createdBy)) bad(`标签群组 createdBy 无效：${String(g.id)}`)
+    if (!validTimeOrNull(g.deletedAt)) bad(`标签群组 deletedAt 无效：${String(g.id)}`)
+    if (!g.deletedAt && typeof g.name === 'string' && g.name.trim()) {
+      const nk = g.name.trim().toLowerCase()
+      if (liveGroupNames.has(nk)) bad(`标签群组名重复：${g.name.trim()}`)
+      else liveGroupNames.set(nk, g.id)
+    }
+  }
 
   const tagIds = new Set()
   const liveNames = new Map()
@@ -122,6 +144,10 @@ export function validateStore(obj) {
     if (!validTimeOrNull(t.updatedAt)) bad(`标签 updatedAt 无效：${String(t.id)}`)
     if (!isNonEmptyStr(t.createdBy)) bad(`标签 createdBy 无效：${String(t.id)}`)
     if (!validTimeOrNull(t.deletedAt)) bad(`标签 deletedAt 无效：${String(t.id)}`)
+    if (t.groupId !== undefined && t.groupId !== null) {
+      if (!isNonEmptyStr(t.groupId)) bad(`标签的群组引用无效：${String(t.id)}`)
+      else if (!groupIds.has(t.groupId)) bad(`标签引用了不存在的标签群组：${String(t.id)}`)
+    }
     if (!t.deletedAt && typeof t.name === 'string' && t.name.trim()) {
       const nk = t.name.trim().toLowerCase()
       if (liveNames.has(nk)) bad(`标签名重复：${t.name.trim()}`)
@@ -225,6 +251,13 @@ function normalizeTagName(raw) {
   return name
 }
 
+function normalizeGroupName(raw) {
+  const name = String(raw == null ? '' : raw).trim()
+  if (!name) throw logical('标签群组名称不能为空')
+  if (name.length > NAME_MAX) throw logical(`标签群组名称不能超过 ${NAME_MAX} 个字符`)
+  return name
+}
+
 function normalizeColor(raw) {
   const color = String(raw == null ? '' : raw).trim().toLowerCase()
   if (!COLOR_RE.test(color)) throw logical('标签颜色无效（需为 #rrggbb）')
@@ -267,6 +300,7 @@ export function applyOperation(store, op, actor, now, opts = {}) {
   const replay = !!opts.replay
   const next = baseClone(store)
   if (!Array.isArray(next.ratings)) next.ratings = []
+  if (!Array.isArray(next.tagGroups)) next.tagGroups = []
   const type = String(o.type || '')
 
   if (type === 'createTag') {
@@ -321,6 +355,84 @@ export function applyOperation(store, op, actor, now, opts = {}) {
         a.updatedAt = ts
       }
     }
+    touch(next, who, ts)
+    return next
+  }
+
+  if (type === 'createTagGroup') {
+    const name = normalizeGroupName(o.name)
+    const exists = next.tagGroups.find((g) => !g.deletedAt && String(g.name || '').trim().toLowerCase() === name.toLowerCase())
+    if (exists) {
+      if (replay) return store
+      throw logical(`已存在同名标签群组「${name}」`)
+    }
+    next.tagGroups.push({
+      id: isNonEmptyStr(o.id) ? o.id : 'grp_' + crypto.randomUUID(), name,
+      createdAt: ts, createdBy: who.deviceId, updatedAt: ts, deletedAt: null,
+    })
+    touch(next, who, ts)
+    return next
+  }
+
+  if (type === 'updateTagGroup') {
+    const g = next.tagGroups.find((x) => x.id === o.id && !x.deletedAt)
+    if (!g) {
+      if (replay) return store
+      throw logical('标签群组不存在或已删除')
+    }
+    const name = normalizeGroupName(o.name)
+    const dup = next.tagGroups.find((x) => !x.deletedAt && x.id !== g.id && String(x.name || '').trim().toLowerCase() === name.toLowerCase())
+    if (dup) throw logical(`已存在同名标签群组「${name}」`)
+    if (name === g.name) return store
+    g.name = name
+    g.updatedAt = ts
+    touch(next, who, ts)
+    return next
+  }
+
+  if (type === 'deleteTagGroup') {
+    const g = next.tagGroups.find((x) => x.id === o.id)
+    if (!g || g.deletedAt) {
+      if (replay) return store
+      throw logical('标签群组不存在或已删除')
+    }
+    g.deletedAt = ts
+    g.updatedAt = ts
+    for (const t of next.tags) {
+      if (t.groupId === o.id) { t.groupId = null; t.updatedAt = ts }
+    }
+    touch(next, who, ts)
+    return next
+  }
+
+  if (type === 'setTagGroup') {
+    const groupId = (o.groupId === null || o.groupId === undefined || o.groupId === '') ? null : String(o.groupId)
+    if (groupId) {
+      const g = next.tagGroups.find((x) => x.id === groupId && !x.deletedAt)
+      if (!g) throw logical('目标标签群组不存在或已删除')
+    }
+    const rawIds = Array.isArray(o.tagIds) ? o.tagIds.map((id) => String(id || '')) : []
+    const ids = []
+    for (const id of rawIds) { if (id && !ids.includes(id)) ids.push(id) }
+    if (!ids.length) throw logical('请至少选择一个标签')
+    const tagById = new Map(next.tags.map((t) => [t.id, t]))
+    let changed = false
+    for (const id of ids) {
+      const t = tagById.get(id)
+      if (!t) {
+        if (replay) continue
+        throw logical(`标签不存在：${id}`)
+      }
+      if (t.deletedAt) {
+        if (replay) continue
+        throw logical(`标签不存在或已删除：${id}`)
+      }
+      if ((t.groupId || null) === groupId) continue
+      t.groupId = groupId
+      t.updatedAt = ts
+      changed = true
+    }
+    if (!changed) return store
     touch(next, who, ts)
     return next
   }
