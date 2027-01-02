@@ -490,6 +490,8 @@ export class FileTagsService {
     this._flushActive = false
     this._cacheFile = path.join(paths.data, 'shared-tags-cache.json')
     this._loadCache()
+    this._autoTimer = null
+    this._armAutoSync()
   }
 
   // 本地缓存：上次看到的共享标签库（含尚未上传的本地修改）。重启后先展示缓存，不必等待 NAS。
@@ -507,6 +509,29 @@ export class FileTagsService {
     try {
       writeJsonAtomic(this._cacheFile, { store: this._store, pendingOps: this._pendingOps, savedAt: new Date().toISOString() })
     } catch { /* 缓存写入失败不影响主流程 */ }
+  }
+
+  // 自动同步：按设置里的「自动同步间隔（秒）」定时从 NAS 拉取共享标签库。
+  // 保存配置、外部修改设置后重新计时；未启用或未选目录时不启动。
+  _armAutoSync() {
+    if (this._autoTimer) { clearInterval(this._autoTimer); this._autoTimer = null }
+    let cfg
+    try { cfg = this.getConfig() } catch { return }
+    if (!cfg || !cfg.enabled || !cfg.dir) return
+    const sec = Math.max(5, Math.min(3600, Math.round(Number(cfg.syncIntervalSec) || 60)))
+    this._autoTimer = setInterval(() => {
+      try {
+        const cur = this.getConfig()
+        if (!cur || !cur.enabled || !cur.dir) return
+        if (this._sync && (this._sync.state === 'corrupt' || this._sync.state === 'syncing')) return
+        this.syncNow().catch(() => { /* 失败状态由 syncNow 记录，下一轮继续重试 */ })
+      } catch { /* ignore */ }
+    }, sec * 1000)
+    if (this._autoTimer.unref) this._autoTimer.unref()
+  }
+
+  dispose() {
+    if (this._autoTimer) { clearInterval(this._autoTimer); this._autoTimer = null }
   }
 
   getConfig() {
@@ -872,6 +897,7 @@ export class FileTagsService {
     this._sync = { state: 'idle', error: null, lastSyncAt: null }
     this._lastCorruptText = null
     this._saveCache()
+    this._armAutoSync()
     this._emit()
   }
 
@@ -885,6 +911,7 @@ export class FileTagsService {
     this._pendingOps = []
     this._sync = { state: 'idle', error: null, lastSyncAt: null }
     this._saveCache()
+    this._armAutoSync()
     this._emit()
     return this.getState()
   }

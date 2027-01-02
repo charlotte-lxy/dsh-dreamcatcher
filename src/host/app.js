@@ -740,6 +740,7 @@ export class App {
     if (this._subTimer) { clearInterval(this._subTimer); this._subTimer = null }
     if (this._uploadSweepTimer) { clearTimeout(this._uploadSweepTimer); this._uploadSweepTimer = null }
     if (this._heartbeat) { clearInterval(this._heartbeat); this._heartbeat = null }
+    try { this.fileTags.dispose() } catch { /* ignore */ }
     for (const res of [...this.sseClients]) {
       try { res.end() } catch { /* ignore */ }
     }

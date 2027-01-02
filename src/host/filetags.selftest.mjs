@@ -570,6 +570,24 @@ assert.equal(stRestart2.sync.state, 'synced')
 assert.ok(parseStore(mock.remote[FILE]).tags.some((t) => t.name === '重启后继续上传'), '续传后落到 NAS')
 ok('重启恢复：缓存里的待上传修改在后台自动上传，完成后状态回到 synced')
 
+// 9. 自动同步间隔：配置为 5 秒后，定时器自动从 NAS 拉取另一台设备的修改
+const svcAuto = new FileTagsService(paths, mock.ug)
+svcAuto.updateConfig({ syncIntervalSec: 5 })
+const autoBase = parseStore(mock.remote[FILE])
+const autoName = '定时同步' + Date.now()
+const autoNext = applyOperation(autoBase, { type: 'createTag', name: autoName, color: '#a855f7' }, B, Date.now())
+mock.remote[FILE] = JSON.stringify(autoNext)
+let autoSynced = false
+const autoDeadline = Date.now() + 12000
+while (Date.now() < autoDeadline) {
+  await new Promise((r) => setTimeout(r, 150))
+  const stAuto = svcAuto.getState()
+  if (stAuto.sync.state === 'synced' && stAuto.store && stAuto.store.tags.some((t) => t.name === autoName)) { autoSynced = true; break }
+}
+assert.ok(autoSynced, '配置 5 秒间隔后，应自动拉取到远端新增的标签')
+ok('自动同步间隔：按配置的秒数定时拉取远端更新')
+svcAuto.dispose()
+
 // 清理临时目录
 try { fs.rmSync(tmpHome, { recursive: true, force: true }) } catch { /* ignore */ }
 clearInterval(keepAlive)
