@@ -153,9 +153,9 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-cf-audio{display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px 8px;border:1px solid var(--dc-border-soft);border-radius:8px;background:var(--dc-bg)}
 .dc-cf-audio-icon{font-size:40px}
 .dc-cf-audio-name{font-weight:600;word-break:break-all;text-align:center}
-.dc-cf-layout{display:flex;align-items:flex-start;position:relative}
+.dc-cf-layout{display:flex;align-items:flex-start;gap:16px;position:relative;margin-right:-18px;min-height:calc(100vh - 140px)}
 .dc-cf-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:10px}
-.dc-cf-side{flex:0 0 380px;width:380px;max-width:100%;margin-left:-380px;position:sticky;top:10px;align-self:flex-start;max-height:calc(100vh - 120px);overflow:auto;border:1px solid var(--dc-border);border-radius:12px;background:var(--dc-bg);box-shadow:0 10px 30px rgba(0,0,0,.22);padding:14px;display:flex;flex-direction:column;gap:14px;z-index:6}
+.dc-cf-side{flex:0 0 340px;width:340px;position:sticky;top:0;align-self:stretch;max-height:calc(100vh - 120px);overflow:auto;border:0;border-left:1px solid var(--dc-border);border-radius:0;background:var(--dc-bg);box-shadow:none;padding:6px 18px 24px 18px;display:flex;flex-direction:column;gap:16px;z-index:1}
 .dc-cf-tile.is-selected{border-color:var(--dc-brand);box-shadow:0 0 0 1px var(--dc-brand) inset;background:var(--dc-hover)}
 .dc-cf-side-head{display:flex;align-items:flex-start;gap:6px}
 .dc-cf-side-title{font-weight:700;font-size:14px;word-break:break-all;flex:1;min-width:0}
@@ -199,5 +199,5 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-cf-star:disabled{cursor:default;opacity:.6}
 .dc-cf-myrating{font-size:12px;color:var(--dc-sub)}
 .dc-cf-side-err{font-size:12px;color:#ef4444;word-break:break-all}
-@media (max-width:720px){.dc-cf-side{flex-basis:100%;width:100%;margin-left:-100%}}
+@media (max-width:760px){.dc-cf-layout{flex-direction:column;gap:12px;margin-right:0;min-height:0}.dc-cf-main{flex:none;width:100%}.dc-cf-side{flex:none;width:100%;position:static;max-height:none;border-left:0;border-top:1px solid var(--dc-border);padding:12px 0 0;align-self:auto}}
 `

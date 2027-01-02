@@ -434,8 +434,10 @@ export function CloudFiles({ notify }) {
   const [kw, setKw] = React.useState('')
   const [viewing, setViewing] = React.useState(null)
   const [selected, setSelected] = React.useState(null)
+  const [sideOpen, setSideOpen] = React.useState(false)
   const [ft, setFt] = React.useState(null)
   const seqRef = React.useRef(0)
+  const clickTimer = React.useRef(null)
 
   const load = React.useCallback(async (p) => {
     const cached = readDirCache(p)
@@ -467,6 +469,7 @@ export function CloudFiles({ notify }) {
   // 仅在进入云文件页时加载上次目录：先回放本地缓存，再后台核对
   // eslint-disable-next-line react-hooks/exhaustive-deps
   React.useEffect(() => { load(cur) }, [])
+  React.useEffect(() => () => { if (clickTimer.current) clearTimeout(clickTimer.current) }, [])
 
   React.useEffect(() => {
     let alive = true
@@ -496,9 +499,11 @@ export function CloudFiles({ notify }) {
 
   const openDir = (p) => {
     if (!p) return
+    if (clickTimer.current) { clearTimeout(clickTimer.current); clickTimer.current = null }
     setKw('')
     setViewing(null)
     setSelected(null)
+    setSideOpen(false)
     writeLastDir(p)
     load(p)
   }
@@ -507,6 +512,26 @@ export function CloudFiles({ notify }) {
     if (!item) return
     if (item.kind === 'directory') openDir(item.path)
     else setViewing({ file: item, kind: kindOf(item.name) })
+  }
+
+  const clearClickTimer = () => {
+    if (clickTimer.current) { clearTimeout(clickTimer.current); clickTimer.current = null }
+  }
+
+  // 单击选中；侧栏从关闭变为展开会压缩文件区并重排网格（可能连列数都少一列），
+  // 所以等双击判定过去后再展开，避免第一击把网格挤走、第二击点空或点到别的文件。
+  const pick = (item) => {
+    if (!item) return
+    clearClickTimer()
+    setSelected(item)
+    if (sideOpen) return
+    clickTimer.current = setTimeout(() => { clickTimer.current = null; setSideOpen(true) }, 220)
+  }
+
+  const openNow = (item) => {
+    if (!item) return
+    clearClickTimer()
+    openItem(item)
   }
 
   const changeFilter = (v) => {
@@ -567,8 +592,8 @@ export function CloudFiles({ notify }) {
               return h('button', {
                 key: 'd:' + dp, type: 'button', className: 'dc-cf-tile' + (sel ? ' is-selected' : ''),
                 title: dp,
-                onClick: () => setSelected({ ...d, path: dp, kind: 'directory' }),
-                onDoubleClick: () => openDir(dp),
+                onClick: () => pick({ ...d, path: dp, kind: 'directory' }),
+                onDoubleClick: () => openNow({ ...d, path: dp, kind: 'directory' }),
               },
                 h('div', { className: 'dc-cf-thumb-wrap' }, h('div', { className: 'dc-cf-thumb dc-cf-thumb-icon dc-cf-folder-icon' }, '📁')),
                 h('div', { className: 'dc-cf-tile-name' }, d.name || '未命名'),
@@ -581,8 +606,8 @@ export function CloudFiles({ notify }) {
               return h('button', {
                 key: 'f:' + fp, type: 'button', className: 'dc-cf-tile' + (sel ? ' is-selected' : ''),
                 title: fp,
-                onClick: () => setSelected({ ...f, path: fp, kind: 'file' }),
-                onDoubleClick: () => setViewing({ file: { ...f, path: fp }, kind }),
+                onClick: () => pick({ ...f, path: fp, kind: 'file' }),
+                onDoubleClick: () => openNow({ ...f, path: fp, kind: 'file' }),
               },
                 h('div', { className: 'dc-cf-thumb-wrap' }, h(Thumb, { kind, path: fp, name: f.name, paused: !!viewing, cacheKey: thumbKeyOf(f) })),
                 h('div', { className: 'dc-cf-tile-name' }, f.name || '未命名'),
@@ -594,11 +619,11 @@ export function CloudFiles({ notify }) {
           : h(Empty, null, q || filter !== 'all' ? '没有匹配的文件或文件夹' : '此目录下没有子文件夹或文件'),
       err && !loading ? h('div', { className: 'dc-row', style: { marginTop: 10 } }, h(Btn, { onClick: () => load(cur) }, '重试读取')) : null),
         h(Notice, null, '浏览绿联云上的文件夹与文件：图片、视频会显示缩略图；单击文件或文件夹会在右侧展开详情（文件信息、标签、评分），双击文件即可在线查看（视频、音频、图片），双击文件夹进入。目录结构和视频缩略图会缓存在本机浏览器里，再次打开时先显示本地缓存并在后台核对最新内容。请先在「设置 → 账号」中登录绿联云。')),
-      selected ? h(FileDetailSidebar, {
+      selected && sideOpen ? h(FileDetailSidebar, {
         item: selected, ft, notify,
         onMutate: mutateFt,
-        onOpen: () => openItem(selected),
-        onClose: () => setSelected(null),
+        onOpen: () => openNow(selected),
+        onClose: () => { clearClickTimer(); setSelected(null); setSideOpen(false) },
       }) : null),
     viewing ? h(PreviewDialog, { viewing, onClose: () => setViewing(null) }) : null)
 }

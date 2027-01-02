@@ -2607,8 +2607,10 @@ var __dshDreamCatcherClient = (() => {
     const [kw, setKw] = React7.useState("");
     const [viewing, setViewing] = React7.useState(null);
     const [selected, setSelected] = React7.useState(null);
+    const [sideOpen, setSideOpen] = React7.useState(false);
     const [ft, setFt] = React7.useState(null);
     const seqRef = React7.useRef(0);
+    const clickTimer = React7.useRef(null);
     const load = React7.useCallback(async (p) => {
       const cached = readDirCache(p);
       const seq = ++seqRef.current;
@@ -2656,6 +2658,9 @@ var __dshDreamCatcherClient = (() => {
     React7.useEffect(() => {
       load(cur);
     }, []);
+    React7.useEffect(() => () => {
+      if (clickTimer.current) clearTimeout(clickTimer.current);
+    }, []);
     React7.useEffect(() => {
       let alive = true;
       rpc("filetags:get").then((s) => {
@@ -2686,9 +2691,14 @@ var __dshDreamCatcherClient = (() => {
     const crumbs = crumbsOf(cur);
     const openDir = (p) => {
       if (!p) return;
+      if (clickTimer.current) {
+        clearTimeout(clickTimer.current);
+        clickTimer.current = null;
+      }
       setKw("");
       setViewing(null);
       setSelected(null);
+      setSideOpen(false);
       writeLastDir(p);
       load(p);
     };
@@ -2696,6 +2706,27 @@ var __dshDreamCatcherClient = (() => {
       if (!item) return;
       if (item.kind === "directory") openDir(item.path);
       else setViewing({ file: item, kind: kindOf(item.name) });
+    };
+    const clearClickTimer = () => {
+      if (clickTimer.current) {
+        clearTimeout(clickTimer.current);
+        clickTimer.current = null;
+      }
+    };
+    const pick = (item) => {
+      if (!item) return;
+      clearClickTimer();
+      setSelected(item);
+      if (sideOpen) return;
+      clickTimer.current = setTimeout(() => {
+        clickTimer.current = null;
+        setSideOpen(true);
+      }, 220);
+    };
+    const openNow = (item) => {
+      if (!item) return;
+      clearClickTimer();
+      openItem(item);
     };
     const changeFilter = (v) => {
       setFilter(v);
@@ -2782,8 +2813,8 @@ var __dshDreamCatcherClient = (() => {
                     type: "button",
                     className: "dc-cf-tile" + (sel ? " is-selected" : ""),
                     title: dp,
-                    onClick: () => setSelected({ ...d, path: dp, kind: "directory" }),
-                    onDoubleClick: () => openDir(dp)
+                    onClick: () => pick({ ...d, path: dp, kind: "directory" }),
+                    onDoubleClick: () => openNow({ ...d, path: dp, kind: "directory" })
                   },
                   h7("div", { className: "dc-cf-thumb-wrap" }, h7("div", { className: "dc-cf-thumb dc-cf-thumb-icon dc-cf-folder-icon" }, "📁")),
                   h7("div", { className: "dc-cf-tile-name" }, d.name || "未命名"),
@@ -2801,8 +2832,8 @@ var __dshDreamCatcherClient = (() => {
                     type: "button",
                     className: "dc-cf-tile" + (sel ? " is-selected" : ""),
                     title: fp,
-                    onClick: () => setSelected({ ...f, path: fp, kind: "file" }),
-                    onDoubleClick: () => setViewing({ file: { ...f, path: fp }, kind })
+                    onClick: () => pick({ ...f, path: fp, kind: "file" }),
+                    onDoubleClick: () => openNow({ ...f, path: fp, kind: "file" })
                   },
                   h7("div", { className: "dc-cf-thumb-wrap" }, h7(Thumb2, { kind, path: fp, name: f.name, paused: !!viewing, cacheKey: thumbKeyOf(f) })),
                   h7("div", { className: "dc-cf-tile-name" }, f.name || "未命名"),
@@ -2820,13 +2851,17 @@ var __dshDreamCatcherClient = (() => {
           ),
           h7(Notice, null, "浏览绿联云上的文件夹与文件：图片、视频会显示缩略图；单击文件或文件夹会在右侧展开详情（文件信息、标签、评分），双击文件即可在线查看（视频、音频、图片），双击文件夹进入。目录结构和视频缩略图会缓存在本机浏览器里，再次打开时先显示本地缓存并在后台核对最新内容。请先在「设置 → 账号」中登录绿联云。")
         ),
-        selected ? h7(FileDetailSidebar, {
+        selected && sideOpen ? h7(FileDetailSidebar, {
           item: selected,
           ft,
           notify,
           onMutate: mutateFt,
-          onOpen: () => openItem(selected),
-          onClose: () => setSelected(null)
+          onOpen: () => openNow(selected),
+          onClose: () => {
+            clearClickTimer();
+            setSelected(null);
+            setSideOpen(false);
+          }
         }) : null
       ),
       viewing ? h7(PreviewDialog, { viewing, onClose: () => setViewing(null) }) : null
@@ -4981,9 +5016,9 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-cf-audio{display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px 8px;border:1px solid var(--dc-border-soft);border-radius:8px;background:var(--dc-bg)}
 .dc-cf-audio-icon{font-size:40px}
 .dc-cf-audio-name{font-weight:600;word-break:break-all;text-align:center}
-.dc-cf-layout{display:flex;align-items:flex-start;position:relative}
+.dc-cf-layout{display:flex;align-items:flex-start;gap:16px;position:relative;margin-right:-18px;min-height:calc(100vh - 140px)}
 .dc-cf-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:10px}
-.dc-cf-side{flex:0 0 380px;width:380px;max-width:100%;margin-left:-380px;position:sticky;top:10px;align-self:flex-start;max-height:calc(100vh - 120px);overflow:auto;border:1px solid var(--dc-border);border-radius:12px;background:var(--dc-bg);box-shadow:0 10px 30px rgba(0,0,0,.22);padding:14px;display:flex;flex-direction:column;gap:14px;z-index:6}
+.dc-cf-side{flex:0 0 340px;width:340px;position:sticky;top:0;align-self:stretch;max-height:calc(100vh - 120px);overflow:auto;border:0;border-left:1px solid var(--dc-border);border-radius:0;background:var(--dc-bg);box-shadow:none;padding:6px 18px 24px 18px;display:flex;flex-direction:column;gap:16px;z-index:1}
 .dc-cf-tile.is-selected{border-color:var(--dc-brand);box-shadow:0 0 0 1px var(--dc-brand) inset;background:var(--dc-hover)}
 .dc-cf-side-head{display:flex;align-items:flex-start;gap:6px}
 .dc-cf-side-title{font-weight:700;font-size:14px;word-break:break-all;flex:1;min-width:0}
@@ -5027,7 +5062,7 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-cf-star:disabled{cursor:default;opacity:.6}
 .dc-cf-myrating{font-size:12px;color:var(--dc-sub)}
 .dc-cf-side-err{font-size:12px;color:#ef4444;word-break:break-all}
-@media (max-width:720px){.dc-cf-side{flex-basis:100%;width:100%;margin-left:-100%}}
+@media (max-width:760px){.dc-cf-layout{flex-direction:column;gap:12px;margin-right:0;min-height:0}.dc-cf-main{flex:none;width:100%}.dc-cf-side{flex:none;width:100%;position:static;max-height:none;border-left:0;border-top:1px solid var(--dc-border);padding:12px 0 0;align-self:auto}}
 `;
 
   // src/client/index.jsx
