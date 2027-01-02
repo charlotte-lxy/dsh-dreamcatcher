@@ -432,6 +432,96 @@ assert.ok(events.length > 0)
 assert.equal(events[events.length - 1].sync.state, svc.getState().sync.state)
 ok('onState 回调随状态变化触发')
 
+/* ---------------- 7. 评分与“按名称附加标签” ---------------- */
+const rt0 = emptyStore()
+assert.deepEqual(rt0.ratings, [], '空库带 ratings 数组')
+const rtTarget = { kind: 'file', path: filePath }
+
+// setRating 新增
+let rt1 = applyOperation(rt0, { type: 'setRating', target: rtTarget, score: 4 }, A, T0 + 7000)
+assert.equal(rt1.revision, 1)
+assert.equal(rt1.ratings.length, 1)
+assert.equal(rt0.ratings.length, 0, '输入库不得被修改')
+assert.ok(rt1.ratings[0].id.startsWith('rat_'))
+assert.equal(rt1.ratings[0].deviceId, 'pc-aaaa')
+assert.equal(rt1.ratings[0].score, 4)
+assert.equal(rt1.ratings[0].deletedAt, null)
+assert.deepEqual(rt1.ratings[0].target, { kind: 'file', path: filePath, uid: null })
+assert.equal(validateStore(rt1).length, 0)
+ok('setRating：新增评分、revision 递增、校验通过')
+
+// 同设备同目标改分：只保留一条
+let rt2 = applyOperation(rt1, { type: 'setRating', target: rtTarget, score: 2 }, A, T0 + 8000)
+assert.equal(rt2.ratings.length, 1)
+assert.equal(rt2.ratings[0].score, 2)
+assert.equal(rt2.revision, 2)
+assert.equal(applyOperation(rt2, { type: 'setRating', target: rtTarget, score: 2 }, A, T0 + 9000), rt2, '同分重放幂等')
+ok('setRating：同设备同目标改分只保留一条，同分幂等')
+
+// 不同设备各自一条
+let rt3 = applyOperation(rt2, { type: 'setRating', target: rtTarget, score: 5 }, B, T0 + 10000)
+assert.equal(rt3.ratings.length, 2)
+assert.equal(rt3.ratings.filter((r) => !r.deletedAt && r.score === 5).length, 1)
+assert.equal(validateStore(rt3).length, 0)
+// validateStore 拒绝重复活跃评分、非法分数
+const rtDup = JSON.parse(JSON.stringify(rt3))
+rtDup.ratings.push({ ...rtDup.ratings[0], id: 'rat_dup' })
+assert.ok(validateStore(rtDup).some((m) => /重复评分/.test(m)), '同一设备同一目标只能有一条活跃评分')
+assert.ok(validateStore({ ...rt0, ratings: [{ id: 'rat_x', target: rtTarget, deviceId: 'pc-aaaa', score: 9 }] }).some((m) => /评分/.test(m)))
+assert.ok(validateStore({ ...rt0, ratings: [{ id: 'rat_x', target: rtTarget, deviceId: 'pc-aaaa', score: 0 }] }).some((m) => /评分/.test(m)))
+ok('评分校验：多设备各自一条；重复活跃评分/非法分数被判损坏')
+
+// 0 分清除（软删除）
+let rt4 = applyOperation(rt3, { type: 'setRating', target: rtTarget, score: 0 }, A, T0 + 11000)
+assert.equal(rt4.ratings.length, 2, '清除是软删除，不物理移除')
+assert.ok(rt4.ratings.find((r) => r.deviceId === 'pc-aaaa').deletedAt)
+assert.equal(rt4.ratings.filter((r) => !r.deletedAt).length, 1)
+assert.equal(applyOperation(rt4, { type: 'setRating', target: rtTarget, score: 0 }, A, T0 + 12000), rt4, '已清除时再次 0 分幂等')
+// 再次评分复活
+let rt5 = applyOperation(rt4, { type: 'setRating', target: rtTarget, score: 3 }, A, T0 + 13000)
+const rtBack = rt5.ratings.find((r) => r.deviceId === 'pc-aaaa')
+assert.equal(rtBack.score, 3)
+assert.equal(rtBack.deletedAt, null)
+assert.equal(rt5.ratings.length, 2)
+ok('setRating：0 分清零为软删除、再次评 1..5 复活同一条')
+
+// 非法输入
+for (const badScore of [-1, 6, 2.5, 'x']) {
+  assert.throws(() => applyOperation(rt5, { type: 'setRating', target: rtTarget, score: badScore }, A, T0 + 14000), /评分必须是 0 到 5 的整数/)
+}
+assert.throws(() => applyOperation(rt5, { type: 'setRating', target: { kind: 'symlink', path: '/volume1/x' }, score: 3 }, A, T0 + 14000), /目标类型无效/)
+// 文件夹目标
+const rtFolder = applyOperation(rt5, { type: 'setRating', target: { kind: 'directory', path: '/volume1/影音库/子目录' }, score: 5 }, A, T0 + 14000)
+assert.equal(rtFolder.ratings.length, 3)
+ok('setRating：拒绝非 0..5 整数分数与非法目标；目录目标也可被评分')
+
+// 旧库（没有 ratings 字段）仍可评分并自动补上
+const rtLegacy = { ...rt0 }
+delete rtLegacy.ratings
+assert.equal(validateStore(rtLegacy).length, 0, '旧库缺 ratings 字段校验仍通过')
+const rtLegacyNext = applyOperation(rtLegacy, { type: 'setRating', target: rtTarget, score: 5 }, A, T0 + 15000)
+assert.ok(Array.isArray(rtLegacyNext.ratings) && rtLegacyNext.ratings.length === 1)
+ok('setRating：旧版库缺 ratings 字段时兼容，操作后自动补出 ratings')
+
+// createAndAttachTag
+const rtT0 = emptyStore()
+let rtA = applyOperation(rtT0, { type: 'createAndAttachTag', name: '  想重温  ', target: rtTarget }, A, T0 + 16000)
+assert.equal(rtA.tags.length, 1)
+assert.equal(rtA.tags[0].name, '想重温')
+assert.ok(rtA.tags[0].color)
+assert.equal(rtA.assignments.length, 1)
+assert.equal(rtA.assignments[0].tagId, rtA.tags[0].id)
+assert.equal(rtA.revision, 1)
+assert.equal(validateStore(rtA).length, 0)
+assert.equal(applyOperation(rtA, { type: 'createAndAttachTag', name: '想重温', target: rtTarget }, B, T0 + 17000), rtA, '同名标签已附加时幂等')
+// 同名标签存在但未附加：复用，不新建
+let rtB = applyOperation(rtA, { type: 'createAndAttachTag', name: '想重温', target: { kind: 'directory', path: '/volume1/影音库/子目录' } }, B, T0 + 18000)
+assert.equal(rtB.tags.length, 1, '同名标签复用不新建')
+assert.equal(rtB.assignments.length, 2)
+assert.equal(rtB.revision, 2)
+assert.throws(() => applyOperation(rtB, { type: 'createAndAttachTag', name: '', target: rtTarget }, A, T0 + 19000), /名称不能为空/)
+ok('createAndAttachTag：不存在则创建并附加；同名复用不重复建标签；幂等')
+
 // 清理临时目录
 try { fs.rmSync(tmpHome, { recursive: true, force: true }) } catch { /* ignore */ }
 clearInterval(keepAlive)

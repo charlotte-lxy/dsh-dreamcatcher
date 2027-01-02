@@ -1,6 +1,6 @@
 'use strict'
 import * as React from 'react'
-import { rpc, errText, fmtSize, fmtTime, streamUrl } from '../api.js'
+import { rpc, errText, fmtSize, fmtTime, streamUrl, subscribeEvents } from '../api.js'
 import { Btn, SegTabs, Spinner, Notice, Modal, Empty } from '../ui.jsx'
 import {
   readDirCache, writeDirCache, readLastDir, writeLastDir, readCloudFilter, writeCloudFilter,
@@ -241,6 +241,184 @@ function PreviewDialog({ viewing, onClose }) {
         : null))
 }
 
+function fmtStamp(ts) {
+  const n = Number(ts)
+  if (!Number.isFinite(n) || n <= 0) return '—'
+  return fmtTime(n < 1e12 ? n * 1000 : n)
+}
+
+function formatOf(item) {
+  if (!item) return '—'
+  if (item.kind === 'directory') return '文件夹'
+  const ext = String(item.ext || '').replace(/^\./, '').trim()
+  if (ext) return ext.toUpperCase()
+  const m = /\.([A-Za-z0-9]+)$/.exec(String(item.name || ''))
+  return m ? m[1].toUpperCase() : '—'
+}
+
+function ratingSummary(ratings, target) {
+  const counts = [0, 0, 0, 0, 0, 0]
+  let sum = 0
+  for (const r of (Array.isArray(ratings) ? ratings : [])) {
+    if (!r || r.deletedAt || !r.target) continue
+    if (r.target.kind !== target.kind || r.target.path !== target.path) continue
+    const s = Number(r.score)
+    if (!Number.isInteger(s) || s < 1 || s > 5) continue
+    counts[s] += 1
+    sum += s
+  }
+  const count = counts[1] + counts[2] + counts[3] + counts[4] + counts[5]
+  return { count, avg: count ? sum / count : 0, counts }
+}
+
+// 右侧详情侧边栏：文件详情、共享标签（搜索添加 / 悬浮删除）、总评分与个人评分。
+function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, notify }) {
+  const kind = item.kind
+  const target = { kind, path: item.path }
+  const store = (ft && ft.store) || { tags: [], assignments: [], ratings: [] }
+  const liveTags = (store.tags || []).filter((t) => t && !t.deletedAt)
+  const liveAssign = (store.assignments || []).filter((a) => a && !a.deletedAt)
+  const liveRatings = (store.ratings || []).filter((r) => r && !r.deletedAt)
+  const deviceId = (ft && ft.config && ft.config.deviceId) || ''
+  const attached = liveAssign
+    .filter((a) => a.target && a.target.kind === kind && a.target.path === item.path)
+    .map((a) => liveTags.find((t) => t.id === a.tagId))
+    .filter(Boolean)
+  const attachedIds = new Set(attached.map((t) => t.id))
+  const [q, setQ] = React.useState('')
+  const [busy, setBusy] = React.useState('')
+  const [err, setErr] = React.useState('')
+  const [hoverStar, setHoverStar] = React.useState(0)
+
+  React.useEffect(() => { setQ(''); setBusy(''); setErr(''); setHoverStar(0) }, [kind, item.path])
+
+  const enabled = !!(ft && ft.config && ft.config.enabled)
+  const query = q.trim()
+  const ql = query.toLowerCase()
+  const candidates = liveTags
+    .filter((t) => !attachedIds.has(t.id))
+    .filter((t) => !ql || String(t.name || '').toLowerCase().includes(ql))
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh'))
+  const exact = query ? liveTags.find((t) => String(t.name || '').trim().toLowerCase() === ql) : null
+  const canCreate = !!query && !exact
+
+  const run = async (key, op) => {
+    if (busy) return
+    setBusy(key); setErr('')
+    try {
+      await onMutate(op)
+    } catch (e) {
+      setErr(errText(e))
+      if (notify) notify(errText(e), 'error')
+    } finally { setBusy('') }
+  }
+  const attach = (t) => run('tag:' + t.id, { type: 'attachTag', tagId: t.id, target })
+  const detach = (t) => run('tag:' + t.id, { type: 'detachTag', tagId: t.id, target })
+  const createAndAttach = () => { if (query) run('tag:new', { type: 'createAndAttachTag', name: query, target }) }
+  const onTagKey = (e) => {
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    if (exact) {
+      if (!attachedIds.has(exact.id)) attach(exact)
+    } else if (canCreate) createAndAttach()
+  }
+
+  const summary = ratingSummary(store.ratings, target)
+  const mine = liveRatings.find((r) => r.deviceId === deviceId && r.target && r.target.kind === kind && r.target.path === item.path)
+  const myScore = mine ? (Number(mine.score) || 0) : 0
+  const shownScore = hoverStar || myScore
+
+  const fact = (label, value, title) => h('div', { className: 'dc-cf-fact' },
+    h('dt', null, label),
+    h('dd', { title: title || undefined }, value))
+
+  const rateRows = [5, 4, 3, 2, 1].map((s) => {
+    const c = summary.counts[s]
+    const pct = summary.count ? Math.round(c / summary.count * 100) : 0
+    return h('div', { key: s, className: 'dc-cf-rate-row', title: `${s} 星：${c} 个评分` },
+      h('span', { className: 'dc-cf-rate-stars' }, '★'.repeat(s)),
+      h('span', { className: 'dc-cf-rate-bar' }, h('span', { className: 'dc-cf-rate-fill', style: { width: pct + '%' } })),
+      h('span', { className: 'dc-cf-rate-num' }, `${c}/${summary.count}`))
+  })
+
+  return h('aside', { className: 'dc-cf-side', 'aria-label': '文件详情' },
+    h('div', { className: 'dc-cf-side-head' },
+      h('div', { className: 'dc-cf-side-title' }, item.name || '未命名'),
+      h('span', { className: 'dc-grow' }),
+      h('button', { type: 'button', className: 'dc-cf-side-open', onClick: onOpen, title: kind === 'directory' ? '进入此文件夹' : '打开 / 播放在线预览' }, kind === 'directory' ? '进入' : '打开 / 播放'),
+      h('button', { type: 'button', className: 'dc-cf-side-close', onClick: onClose, title: '关闭侧边栏', 'aria-label': '关闭侧边栏' }, '×')),
+
+    h('section', { className: 'dc-cf-side-sec' },
+      h('div', { className: 'dc-cf-sec-title' }, '文件详情'),
+      h('dl', { className: 'dc-cf-facts' },
+        fact('文件名', item.name || '未命名'),
+        fact('格式', formatOf(item)),
+        kind === 'directory' ? null : fact('大小', fmtSize(item.size)),
+        fact('创建日期', fmtStamp(item.ctime)),
+        fact('上传日期', '—', '绿联云列表接口未提供单独的上传时间'),
+        fact('修改日期', fmtStamp(item.mtime)),
+        fact('访问日期', fmtStamp(item.atime)),
+        fact('路径', item.path || '—'))),
+
+    h('section', { className: 'dc-cf-side-sec' },
+      h('div', { className: 'dc-cf-sec-title' }, '标签'),
+      enabled
+        ? h(React.Fragment, null,
+          attached.length
+            ? h('div', { className: 'dc-cf-chips' }, attached.map((t) => h('span', { key: t.id, className: 'dc-cf-chip', title: t.name },
+              h('span', { className: 'dc-cf-chip-dot', style: { background: t.color || '#4f8cff' } }),
+              h('span', { className: 'dc-cf-chip-name' }, t.name),
+              h('button', {
+                type: 'button', className: 'dc-cf-chip-x', title: `移除标签「${t.name}」`, 'aria-label': `移除标签 ${t.name}`,
+                disabled: !!busy, onClick: () => detach(t),
+              }, '×'))))
+            : h('div', { className: 'dc-hint' }, '还没有标签'),
+          h('input', {
+            className: 'dc-input', placeholder: '搜索或输入标签，回车添加 / 新建…', value: q, 'aria-label': '添加标签',
+            onChange: (e) => setQ(e.target.value), onKeyDown: onTagKey,
+          }),
+          h('div', { className: 'dc-cf-taglist' },
+            candidates.length
+              ? candidates.map((t) => h('button', {
+                key: t.id, type: 'button', className: 'dc-cf-tagopt', disabled: !!busy, title: t.name,
+                onClick: () => attach(t),
+              },
+                h('span', { className: 'dc-cf-chip-dot', style: { background: t.color || '#4f8cff' } }),
+                h('span', { className: 'dc-cf-tagopt-name' }, t.name),
+                busy === 'tag:' + t.id ? h('span', { className: 'dc-hint' }, '添加中…') : null))
+              : (canCreate ? null : h('div', { className: 'dc-hint', style: { padding: '6px 8px' } }, query ? '没有匹配的标签' : '所有标签都已添加')),
+            canCreate ? h('button', { type: 'button', className: 'dc-cf-tagopt dc-cf-tagopt-new', disabled: !!busy, onClick: createAndAttach },
+              h('span', null, '＋'),
+              h('span', null, `创建「${query}」并添加`)) : null))
+        : h('div', { className: 'dc-hint' }, ft ? '共享文件标签未启用：请先到「共享文件标签」页面启用并选择共享目录。' : '共享文件标签状态读取中…'),
+      enabled && !(ft && ft.store) ? h('div', { className: 'dc-hint' }, '尚未同步共享标签：请到「共享文件标签」页面点「立即同步」。') : null),
+
+    kind === 'file' ? h('section', { className: 'dc-cf-side-sec' },
+      h('div', { className: 'dc-cf-sec-title' }, '评分'),
+      h('div', { className: 'dc-cf-rating-overall' },
+        h('span', { className: 'dc-cf-rating-avg' }, summary.count ? summary.avg.toFixed(1) : '—'),
+        h('span', { className: 'dc-cf-rating-count' }, summary.count ? `${summary.count} 个评分` : '暂无评分')),
+      h('div', { className: 'dc-cf-rate-rows' }, rateRows),
+      h('div', { className: 'dc-cf-rate-mine' },
+        h('div', { className: 'dc-cf-rate-mine-title' }, '个人评分'),
+        h('div', { className: 'dc-cf-stars', onMouseLeave: () => setHoverStar(0) },
+          [1, 2, 3, 4, 5].map((i) => h('button', {
+            key: i, type: 'button',
+            className: 'dc-cf-star' + (i <= shownScore ? ' is-on' : ''),
+            disabled: !enabled || !!busy,
+            title: i === myScore ? '再次点击清除我的评分' : `评 ${i} 星`,
+            'aria-label': i === myScore ? '清除我的评分' : `评 ${i} 星`,
+            onMouseEnter: () => setHoverStar(i),
+            onFocus: () => setHoverStar(i),
+            onBlur: () => setHoverStar(0),
+            onClick: () => run('rate', { type: 'setRating', score: i === myScore ? 0 : i, target }),
+          }, '★'))),
+        h('div', { className: 'dc-cf-myrating' }, busy === 'rate' ? '保存评分中…' : (myScore ? `我的评分：${myScore} 星（点击已选中的星可清除）` : '未评分 · 0 分不计入总评'))))
+      : null,
+    err ? h('div', { className: 'dc-cf-side-err' }, err) : null
+  )
+}
+
 // 云文件：浏览绿联云上的文件夹与文件。目录结构与视频缩略图缓存在本机浏览器：进入页面先显示缓存，
 // 同时在后台向 NAS 核对最新目录结构；上次浏览的目录与筛选条件会被记住。
 export function CloudFiles({ notify }) {
@@ -255,6 +433,8 @@ export function CloudFiles({ notify }) {
   const [filter, setFilter] = React.useState(() => readCloudFilter())
   const [kw, setKw] = React.useState('')
   const [viewing, setViewing] = React.useState(null)
+  const [selected, setSelected] = React.useState(null)
+  const [ft, setFt] = React.useState(null)
   const seqRef = React.useRef(0)
 
   const load = React.useCallback(async (p) => {
@@ -288,6 +468,21 @@ export function CloudFiles({ notify }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   React.useEffect(() => { load(cur) }, [])
 
+  React.useEffect(() => {
+    let alive = true
+    rpc('filetags:get').then((s) => { if (alive) setFt(s) }, () => {})
+    const off = subscribeEvents((channel, args) => {
+      if (channel === 'filetags:state' && args) setFt(args)
+    })
+    return () => { alive = false; if (typeof off === 'function') off() }
+  }, [])
+
+  const mutateFt = React.useCallback(async (op) => {
+    const s = await rpc('filetags:mutate', { op })
+    if (s) setFt(s)
+    return s
+  }, [])
+
   const counts = React.useMemo(() => {
     const c = { video: 0, audio: 0, image: 0, other: 0 }
     for (const f of files) c[kindOf(f.name)] += 1
@@ -303,8 +498,15 @@ export function CloudFiles({ notify }) {
     if (!p) return
     setKw('')
     setViewing(null)
+    setSelected(null)
     writeLastDir(p)
     load(p)
+  }
+
+  const openItem = (item) => {
+    if (!item) return
+    if (item.kind === 'directory') openDir(item.path)
+    else setViewing({ file: item, kind: kindOf(item.name) })
   }
 
   const changeFilter = (v) => {
@@ -318,9 +520,11 @@ export function CloudFiles({ notify }) {
       ? `本地缓存 · ${cacheTs ? fmtTime(cacheTs) : '尚未核对'}`
       : cacheTs ? `已同步 · ${fmtTime(cacheTs)}` : ''
 
-  return h('div', { className: 'dc-col', style: { gap: 10 } },
-    h('div', { className: 'dc-row', style: { gap: 8, flexWrap: 'wrap' } },
-      h('div', { className: 'dc-h2' }, '云文件'),
+  return h(React.Fragment, null,
+    h('div', { className: 'dc-cf-layout' },
+      h('div', { className: 'dc-cf-main' },
+        h('div', { className: 'dc-row', style: { gap: 8, flexWrap: 'wrap' } },
+          h('div', { className: 'dc-h2' }, '云文件'),
       h('span', { className: 'dc-hint' }, `${dirs.length} 个文件夹 · ${files.length} 个文件`),
       statusText ? h('span', { className: 'dc-hint', title: '目录结构会缓存在本机浏览器，后台核对最新内容' }, statusText) : null,
       h('span', { className: 'dc-grow' }),
@@ -351,34 +555,50 @@ export function CloudFiles({ notify }) {
           ],
         }),
         h('span', { className: 'dc-grow' }),
-        h('span', { className: 'dc-hint' }, '点击文件夹进入 · 点击文件在线查看')),
+        h('span', { className: 'dc-hint' }, '单击选中并在右侧查看详情 · 双击打开')),
       err ? h('div', { style: { marginTop: 10 } }, h(Notice, { tone: 'error' }, err)) : null,
       loading
         ? h('div', { className: 'dc-empty' }, h(Spinner, { label: '正在读取绿联云目录…' }))
         : (shownDirs.length || shownFiles.length)
           ? h('div', { className: 'dc-cf-grid' },
-            shownDirs.map((d) => h('button', {
-              key: 'd:' + (d.path || d.name), type: 'button', className: 'dc-cf-tile',
-              title: d.path || d.name, onClick: () => openDir(d.path || joinSeg(cur, d.name)),
-            },
-              h('div', { className: 'dc-cf-thumb-wrap' }, h('div', { className: 'dc-cf-thumb dc-cf-thumb-icon dc-cf-folder-icon' }, '📁')),
-              h('div', { className: 'dc-cf-tile-name' }, d.name || '未命名'),
-              h('div', { className: 'dc-cf-tile-sub' }, h('span', null, '文件夹')))),
+            shownDirs.map((d) => {
+              const dp = d.path || joinSeg(cur, d.name)
+              const sel = !!selected && selected.kind === 'directory' && selected.path === dp
+              return h('button', {
+                key: 'd:' + dp, type: 'button', className: 'dc-cf-tile' + (sel ? ' is-selected' : ''),
+                title: dp,
+                onClick: () => setSelected({ ...d, path: dp, kind: 'directory' }),
+                onDoubleClick: () => openDir(dp),
+              },
+                h('div', { className: 'dc-cf-thumb-wrap' }, h('div', { className: 'dc-cf-thumb dc-cf-thumb-icon dc-cf-folder-icon' }, '📁')),
+                h('div', { className: 'dc-cf-tile-name' }, d.name || '未命名'),
+                h('div', { className: 'dc-cf-tile-sub' }, h('span', null, '文件夹')))
+            }),
             shownFiles.map((f) => {
               const kind = kindOf(f.name)
+              const fp = f.path || joinSeg(cur, f.name)
+              const sel = !!selected && selected.kind === 'file' && selected.path === fp
               return h('button', {
-                key: 'f:' + (f.path || f.name), type: 'button', className: 'dc-cf-tile',
-                title: f.path || f.name, onClick: () => setViewing({ file: f, kind }),
+                key: 'f:' + fp, type: 'button', className: 'dc-cf-tile' + (sel ? ' is-selected' : ''),
+                title: fp,
+                onClick: () => setSelected({ ...f, path: fp, kind: 'file' }),
+                onDoubleClick: () => setViewing({ file: { ...f, path: fp }, kind }),
               },
-                h('div', { className: 'dc-cf-thumb-wrap' }, h(Thumb, { kind, path: f.path, name: f.name, paused: !!viewing, cacheKey: thumbKeyOf(f) })),
+                h('div', { className: 'dc-cf-thumb-wrap' }, h(Thumb, { kind, path: fp, name: f.name, paused: !!viewing, cacheKey: thumbKeyOf(f) })),
                 h('div', { className: 'dc-cf-tile-name' }, f.name || '未命名'),
                 h('div', { className: 'dc-cf-tile-sub' },
                   h('span', null, KIND_LABEL[kind]),
                   h('span', null, fmtSize(f.size)),
-                  f.mtime ? h('span', null, fmtTime(f.mtime)) : null))
+                  f.mtime ? h('span', null, fmtStamp(f.mtime)) : null))
             }))
           : h(Empty, null, q || filter !== 'all' ? '没有匹配的文件或文件夹' : '此目录下没有子文件夹或文件'),
       err && !loading ? h('div', { className: 'dc-row', style: { marginTop: 10 } }, h(Btn, { onClick: () => load(cur) }, '重试读取')) : null),
-    h(Notice, null, '浏览绿联云上的文件夹与文件：图片、视频会显示缩略图，点击文件即可在线查看（视频、音频、图片）。目录结构和视频缩略图会缓存在本机浏览器里，再次打开时先显示本地缓存并在后台核对最新内容。请先在「设置 → 账号」中登录绿联云。'),
+        h(Notice, null, '浏览绿联云上的文件夹与文件：图片、视频会显示缩略图；单击文件或文件夹会在右侧展开详情（文件信息、标签、评分），双击文件即可在线查看（视频、音频、图片），双击文件夹进入。目录结构和视频缩略图会缓存在本机浏览器里，再次打开时先显示本地缓存并在后台核对最新内容。请先在「设置 → 账号」中登录绿联云。')),
+      selected ? h(FileDetailSidebar, {
+        item: selected, ft, notify,
+        onMutate: mutateFt,
+        onOpen: () => openItem(selected),
+        onClose: () => setSelected(null),
+      }) : null),
     viewing ? h(PreviewDialog, { viewing, onClose: () => setViewing(null) }) : null)
 }

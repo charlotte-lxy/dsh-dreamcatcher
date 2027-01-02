@@ -2374,6 +2374,226 @@ var __dshDreamCatcherClient = (() => {
       )
     );
   }
+  function fmtStamp(ts) {
+    const n = Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return "—";
+    return fmtTime(n < 1e12 ? n * 1e3 : n);
+  }
+  function formatOf(item) {
+    if (!item) return "—";
+    if (item.kind === "directory") return "文件夹";
+    const ext = String(item.ext || "").replace(/^\./, "").trim();
+    if (ext) return ext.toUpperCase();
+    const m = /\.([A-Za-z0-9]+)$/.exec(String(item.name || ""));
+    return m ? m[1].toUpperCase() : "—";
+  }
+  function ratingSummary(ratings, target) {
+    const counts = [0, 0, 0, 0, 0, 0];
+    let sum = 0;
+    for (const r of Array.isArray(ratings) ? ratings : []) {
+      if (!r || r.deletedAt || !r.target) continue;
+      if (r.target.kind !== target.kind || r.target.path !== target.path) continue;
+      const s = Number(r.score);
+      if (!Number.isInteger(s) || s < 1 || s > 5) continue;
+      counts[s] += 1;
+      sum += s;
+    }
+    const count = counts[1] + counts[2] + counts[3] + counts[4] + counts[5];
+    return { count, avg: count ? sum / count : 0, counts };
+  }
+  function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, notify }) {
+    const kind = item.kind;
+    const target = { kind, path: item.path };
+    const store = ft && ft.store || { tags: [], assignments: [], ratings: [] };
+    const liveTags = (store.tags || []).filter((t) => t && !t.deletedAt);
+    const liveAssign = (store.assignments || []).filter((a) => a && !a.deletedAt);
+    const liveRatings = (store.ratings || []).filter((r) => r && !r.deletedAt);
+    const deviceId = ft && ft.config && ft.config.deviceId || "";
+    const attached = liveAssign.filter((a) => a.target && a.target.kind === kind && a.target.path === item.path).map((a) => liveTags.find((t) => t.id === a.tagId)).filter(Boolean);
+    const attachedIds = new Set(attached.map((t) => t.id));
+    const [q, setQ] = React7.useState("");
+    const [busy, setBusy] = React7.useState("");
+    const [err, setErr] = React7.useState("");
+    const [hoverStar, setHoverStar] = React7.useState(0);
+    React7.useEffect(() => {
+      setQ("");
+      setBusy("");
+      setErr("");
+      setHoverStar(0);
+    }, [kind, item.path]);
+    const enabled = !!(ft && ft.config && ft.config.enabled);
+    const query = q.trim();
+    const ql = query.toLowerCase();
+    const candidates = liveTags.filter((t) => !attachedIds.has(t.id)).filter((t) => !ql || String(t.name || "").toLowerCase().includes(ql)).sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "zh"));
+    const exact = query ? liveTags.find((t) => String(t.name || "").trim().toLowerCase() === ql) : null;
+    const canCreate = !!query && !exact;
+    const run = async (key, op) => {
+      if (busy) return;
+      setBusy(key);
+      setErr("");
+      try {
+        await onMutate(op);
+      } catch (e) {
+        setErr(errText(e));
+        if (notify) notify(errText(e), "error");
+      } finally {
+        setBusy("");
+      }
+    };
+    const attach = (t) => run("tag:" + t.id, { type: "attachTag", tagId: t.id, target });
+    const detach = (t) => run("tag:" + t.id, { type: "detachTag", tagId: t.id, target });
+    const createAndAttach = () => {
+      if (query) run("tag:new", { type: "createAndAttachTag", name: query, target });
+    };
+    const onTagKey = (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      if (exact) {
+        if (!attachedIds.has(exact.id)) attach(exact);
+      } else if (canCreate) createAndAttach();
+    };
+    const summary = ratingSummary(store.ratings, target);
+    const mine = liveRatings.find((r) => r.deviceId === deviceId && r.target && r.target.kind === kind && r.target.path === item.path);
+    const myScore = mine ? Number(mine.score) || 0 : 0;
+    const shownScore = hoverStar || myScore;
+    const fact = (label, value, title) => h7(
+      "div",
+      { className: "dc-cf-fact" },
+      h7("dt", null, label),
+      h7("dd", { title: title || void 0 }, value)
+    );
+    const rateRows = [5, 4, 3, 2, 1].map((s) => {
+      const c = summary.counts[s];
+      const pct = summary.count ? Math.round(c / summary.count * 100) : 0;
+      return h7(
+        "div",
+        { key: s, className: "dc-cf-rate-row", title: `${s} 星：${c} 个评分` },
+        h7("span", { className: "dc-cf-rate-stars" }, "★".repeat(s)),
+        h7("span", { className: "dc-cf-rate-bar" }, h7("span", { className: "dc-cf-rate-fill", style: { width: pct + "%" } })),
+        h7("span", { className: "dc-cf-rate-num" }, `${c}/${summary.count}`)
+      );
+    });
+    return h7(
+      "aside",
+      { className: "dc-cf-side", "aria-label": "文件详情" },
+      h7(
+        "div",
+        { className: "dc-cf-side-head" },
+        h7("div", { className: "dc-cf-side-title" }, item.name || "未命名"),
+        h7("span", { className: "dc-grow" }),
+        h7("button", { type: "button", className: "dc-cf-side-open", onClick: onOpen, title: kind === "directory" ? "进入此文件夹" : "打开 / 播放在线预览" }, kind === "directory" ? "进入" : "打开 / 播放"),
+        h7("button", { type: "button", className: "dc-cf-side-close", onClick: onClose, title: "关闭侧边栏", "aria-label": "关闭侧边栏" }, "×")
+      ),
+      h7(
+        "section",
+        { className: "dc-cf-side-sec" },
+        h7("div", { className: "dc-cf-sec-title" }, "文件详情"),
+        h7(
+          "dl",
+          { className: "dc-cf-facts" },
+          fact("文件名", item.name || "未命名"),
+          fact("格式", formatOf(item)),
+          kind === "directory" ? null : fact("大小", fmtSize(item.size)),
+          fact("创建日期", fmtStamp(item.ctime)),
+          fact("上传日期", "—", "绿联云列表接口未提供单独的上传时间"),
+          fact("修改日期", fmtStamp(item.mtime)),
+          fact("访问日期", fmtStamp(item.atime)),
+          fact("路径", item.path || "—")
+        )
+      ),
+      h7(
+        "section",
+        { className: "dc-cf-side-sec" },
+        h7("div", { className: "dc-cf-sec-title" }, "标签"),
+        enabled ? h7(
+          React7.Fragment,
+          null,
+          attached.length ? h7("div", { className: "dc-cf-chips" }, attached.map((t) => h7(
+            "span",
+            { key: t.id, className: "dc-cf-chip", title: t.name },
+            h7("span", { className: "dc-cf-chip-dot", style: { background: t.color || "#4f8cff" } }),
+            h7("span", { className: "dc-cf-chip-name" }, t.name),
+            h7("button", {
+              type: "button",
+              className: "dc-cf-chip-x",
+              title: `移除标签「${t.name}」`,
+              "aria-label": `移除标签 ${t.name}`,
+              disabled: !!busy,
+              onClick: () => detach(t)
+            }, "×")
+          ))) : h7("div", { className: "dc-hint" }, "还没有标签"),
+          h7("input", {
+            className: "dc-input",
+            placeholder: "搜索或输入标签，回车添加 / 新建…",
+            value: q,
+            "aria-label": "添加标签",
+            onChange: (e) => setQ(e.target.value),
+            onKeyDown: onTagKey
+          }),
+          h7(
+            "div",
+            { className: "dc-cf-taglist" },
+            candidates.length ? candidates.map((t) => h7(
+              "button",
+              {
+                key: t.id,
+                type: "button",
+                className: "dc-cf-tagopt",
+                disabled: !!busy,
+                title: t.name,
+                onClick: () => attach(t)
+              },
+              h7("span", { className: "dc-cf-chip-dot", style: { background: t.color || "#4f8cff" } }),
+              h7("span", { className: "dc-cf-tagopt-name" }, t.name),
+              busy === "tag:" + t.id ? h7("span", { className: "dc-hint" }, "添加中…") : null
+            )) : canCreate ? null : h7("div", { className: "dc-hint", style: { padding: "6px 8px" } }, query ? "没有匹配的标签" : "所有标签都已添加"),
+            canCreate ? h7(
+              "button",
+              { type: "button", className: "dc-cf-tagopt dc-cf-tagopt-new", disabled: !!busy, onClick: createAndAttach },
+              h7("span", null, "＋"),
+              h7("span", null, `创建「${query}」并添加`)
+            ) : null
+          )
+        ) : h7("div", { className: "dc-hint" }, ft ? "共享文件标签未启用：请先到「共享文件标签」页面启用并选择共享目录。" : "共享文件标签状态读取中…"),
+        enabled && !(ft && ft.store) ? h7("div", { className: "dc-hint" }, "尚未同步共享标签：请到「共享文件标签」页面点「立即同步」。") : null
+      ),
+      kind === "file" ? h7(
+        "section",
+        { className: "dc-cf-side-sec" },
+        h7("div", { className: "dc-cf-sec-title" }, "评分"),
+        h7(
+          "div",
+          { className: "dc-cf-rating-overall" },
+          h7("span", { className: "dc-cf-rating-avg" }, summary.count ? summary.avg.toFixed(1) : "—"),
+          h7("span", { className: "dc-cf-rating-count" }, summary.count ? `${summary.count} 个评分` : "暂无评分")
+        ),
+        h7("div", { className: "dc-cf-rate-rows" }, rateRows),
+        h7(
+          "div",
+          { className: "dc-cf-rate-mine" },
+          h7("div", { className: "dc-cf-rate-mine-title" }, "个人评分"),
+          h7(
+            "div",
+            { className: "dc-cf-stars", onMouseLeave: () => setHoverStar(0) },
+            [1, 2, 3, 4, 5].map((i) => h7("button", {
+              key: i,
+              type: "button",
+              className: "dc-cf-star" + (i <= shownScore ? " is-on" : ""),
+              disabled: !enabled || !!busy,
+              title: i === myScore ? "再次点击清除我的评分" : `评 ${i} 星`,
+              "aria-label": i === myScore ? "清除我的评分" : `评 ${i} 星`,
+              onMouseEnter: () => setHoverStar(i),
+              onFocus: () => setHoverStar(i),
+              onBlur: () => setHoverStar(0),
+              onClick: () => run("rate", { type: "setRating", score: i === myScore ? 0 : i, target })
+            }, "★"))
+          ),
+          h7("div", { className: "dc-cf-myrating" }, busy === "rate" ? "保存评分中…" : myScore ? `我的评分：${myScore} 星（点击已选中的星可清除）` : "未评分 · 0 分不计入总评")
+        )
+      ) : null,
+      err ? h7("div", { className: "dc-cf-side-err" }, err) : null
+    );
+  }
   function CloudFiles({ notify }) {
     const [cur, setCur] = React7.useState(() => readLastDir() || "/volume1");
     const [dirs, setDirs] = React7.useState([]);
@@ -2386,6 +2606,8 @@ var __dshDreamCatcherClient = (() => {
     const [filter, setFilter] = React7.useState(() => readCloudFilter());
     const [kw, setKw] = React7.useState("");
     const [viewing, setViewing] = React7.useState(null);
+    const [selected, setSelected] = React7.useState(null);
+    const [ft, setFt] = React7.useState(null);
     const seqRef = React7.useRef(0);
     const load = React7.useCallback(async (p) => {
       const cached = readDirCache(p);
@@ -2434,6 +2656,25 @@ var __dshDreamCatcherClient = (() => {
     React7.useEffect(() => {
       load(cur);
     }, []);
+    React7.useEffect(() => {
+      let alive = true;
+      rpc("filetags:get").then((s) => {
+        if (alive) setFt(s);
+      }, () => {
+      });
+      const off = subscribeEvents((channel, args) => {
+        if (channel === "filetags:state" && args) setFt(args);
+      });
+      return () => {
+        alive = false;
+        if (typeof off === "function") off();
+      };
+    }, []);
+    const mutateFt = React7.useCallback(async (op) => {
+      const s = await rpc("filetags:mutate", { op });
+      if (s) setFt(s);
+      return s;
+    }, []);
     const counts = React7.useMemo(() => {
       const c = { video: 0, audio: 0, image: 0, other: 0 };
       for (const f of files) c[kindOf(f.name)] += 1;
@@ -2447,8 +2688,14 @@ var __dshDreamCatcherClient = (() => {
       if (!p) return;
       setKw("");
       setViewing(null);
+      setSelected(null);
       writeLastDir(p);
       load(p);
+    };
+    const openItem = (item) => {
+      if (!item) return;
+      if (item.kind === "directory") openDir(item.path);
+      else setViewing({ file: item, kind: kindOf(item.name) });
     };
     const changeFilter = (v) => {
       setFilter(v);
@@ -2456,108 +2703,132 @@ var __dshDreamCatcherClient = (() => {
     };
     const statusText = refreshing ? "后台核对中…" : fromCache ? `本地缓存 · ${cacheTs ? fmtTime(cacheTs) : "尚未核对"}` : cacheTs ? `已同步 · ${fmtTime(cacheTs)}` : "";
     return h7(
-      "div",
-      { className: "dc-col", style: { gap: 10 } },
+      React7.Fragment,
+      null,
       h7(
         "div",
-        { className: "dc-row", style: { gap: 8, flexWrap: "wrap" } },
-        h7("div", { className: "dc-h2" }, "云文件"),
-        h7("span", { className: "dc-hint" }, `${dirs.length} 个文件夹 · ${files.length} 个文件`),
-        statusText ? h7("span", { className: "dc-hint", title: "目录结构会缓存在本机浏览器，后台核对最新内容" }, statusText) : null,
-        h7("span", { className: "dc-grow" }),
-        h7(Btn, { size: "sm", onClick: () => load(cur), disabled: refreshing }, refreshing ? "核对中…" : "刷新")
-      ),
-      h7(
-        "div",
-        { className: "dc-card" },
+        { className: "dc-cf-layout" },
         h7(
           "div",
-          { className: "dc-row", style: { gap: 8, flexWrap: "wrap" } },
-          h7(Btn, { size: "sm", onClick: () => openDir(parentOf(cur)), disabled: loading || cur === "/volume1" }, "← 上一级"),
-          h7("div", { className: "dc-cf-crumbs" }, crumbs.map((c, i) => h7(
-            React7.Fragment,
-            { key: c.path },
-            i ? h7("span", { className: "dc-hint" }, "/") : null,
-            h7("button", {
-              type: "button",
-              className: "dc-cf-crumb",
-              title: c.path,
-              disabled: loading,
-              onClick: () => {
-                if (c.path !== cur) openDir(c.path);
-              }
-            }, c.name)
-          ))),
-          h7("span", { className: "dc-grow" }),
-          h7("input", {
-            className: "dc-input dc-cf-search",
-            placeholder: "在当前目录搜索…",
-            value: kw,
-            onChange: (e) => setKw(e.target.value),
-            "aria-label": "在当前目录搜索"
-          })
+          { className: "dc-cf-main" },
+          h7(
+            "div",
+            { className: "dc-row", style: { gap: 8, flexWrap: "wrap" } },
+            h7("div", { className: "dc-h2" }, "云文件"),
+            h7("span", { className: "dc-hint" }, `${dirs.length} 个文件夹 · ${files.length} 个文件`),
+            statusText ? h7("span", { className: "dc-hint", title: "目录结构会缓存在本机浏览器，后台核对最新内容" }, statusText) : null,
+            h7("span", { className: "dc-grow" }),
+            h7(Btn, { size: "sm", onClick: () => load(cur), disabled: refreshing }, refreshing ? "核对中…" : "刷新")
+          ),
+          h7(
+            "div",
+            { className: "dc-card" },
+            h7(
+              "div",
+              { className: "dc-row", style: { gap: 8, flexWrap: "wrap" } },
+              h7(Btn, { size: "sm", onClick: () => openDir(parentOf(cur)), disabled: loading || cur === "/volume1" }, "← 上一级"),
+              h7("div", { className: "dc-cf-crumbs" }, crumbs.map((c, i) => h7(
+                React7.Fragment,
+                { key: c.path },
+                i ? h7("span", { className: "dc-hint" }, "/") : null,
+                h7("button", {
+                  type: "button",
+                  className: "dc-cf-crumb",
+                  title: c.path,
+                  disabled: loading,
+                  onClick: () => {
+                    if (c.path !== cur) openDir(c.path);
+                  }
+                }, c.name)
+              ))),
+              h7("span", { className: "dc-grow" }),
+              h7("input", {
+                className: "dc-input dc-cf-search",
+                placeholder: "在当前目录搜索…",
+                value: kw,
+                onChange: (e) => setKw(e.target.value),
+                "aria-label": "在当前目录搜索"
+              })
+            ),
+            h7(
+              "div",
+              { className: "dc-row", style: { gap: 8, marginTop: 10, flexWrap: "wrap" } },
+              h7(SegTabs, {
+                value: filter,
+                onChange: changeFilter,
+                size: "sm",
+                options: [
+                  { value: "all", label: "全部", count: files.length },
+                  { value: "video", label: "视频", count: counts.video },
+                  { value: "audio", label: "音频", count: counts.audio },
+                  { value: "image", label: "图片", count: counts.image },
+                  { value: "other", label: "其他", count: counts.other }
+                ]
+              }),
+              h7("span", { className: "dc-grow" }),
+              h7("span", { className: "dc-hint" }, "单击选中并在右侧查看详情 · 双击打开")
+            ),
+            err ? h7("div", { style: { marginTop: 10 } }, h7(Notice, { tone: "error" }, err)) : null,
+            loading ? h7("div", { className: "dc-empty" }, h7(Spinner, { label: "正在读取绿联云目录…" })) : shownDirs.length || shownFiles.length ? h7(
+              "div",
+              { className: "dc-cf-grid" },
+              shownDirs.map((d) => {
+                const dp = d.path || joinSeg(cur, d.name);
+                const sel = !!selected && selected.kind === "directory" && selected.path === dp;
+                return h7(
+                  "button",
+                  {
+                    key: "d:" + dp,
+                    type: "button",
+                    className: "dc-cf-tile" + (sel ? " is-selected" : ""),
+                    title: dp,
+                    onClick: () => setSelected({ ...d, path: dp, kind: "directory" }),
+                    onDoubleClick: () => openDir(dp)
+                  },
+                  h7("div", { className: "dc-cf-thumb-wrap" }, h7("div", { className: "dc-cf-thumb dc-cf-thumb-icon dc-cf-folder-icon" }, "📁")),
+                  h7("div", { className: "dc-cf-tile-name" }, d.name || "未命名"),
+                  h7("div", { className: "dc-cf-tile-sub" }, h7("span", null, "文件夹"))
+                );
+              }),
+              shownFiles.map((f) => {
+                const kind = kindOf(f.name);
+                const fp = f.path || joinSeg(cur, f.name);
+                const sel = !!selected && selected.kind === "file" && selected.path === fp;
+                return h7(
+                  "button",
+                  {
+                    key: "f:" + fp,
+                    type: "button",
+                    className: "dc-cf-tile" + (sel ? " is-selected" : ""),
+                    title: fp,
+                    onClick: () => setSelected({ ...f, path: fp, kind: "file" }),
+                    onDoubleClick: () => setViewing({ file: { ...f, path: fp }, kind })
+                  },
+                  h7("div", { className: "dc-cf-thumb-wrap" }, h7(Thumb2, { kind, path: fp, name: f.name, paused: !!viewing, cacheKey: thumbKeyOf(f) })),
+                  h7("div", { className: "dc-cf-tile-name" }, f.name || "未命名"),
+                  h7(
+                    "div",
+                    { className: "dc-cf-tile-sub" },
+                    h7("span", null, KIND_LABEL[kind]),
+                    h7("span", null, fmtSize(f.size)),
+                    f.mtime ? h7("span", null, fmtStamp(f.mtime)) : null
+                  )
+                );
+              })
+            ) : h7(Empty, null, q || filter !== "all" ? "没有匹配的文件或文件夹" : "此目录下没有子文件夹或文件"),
+            err && !loading ? h7("div", { className: "dc-row", style: { marginTop: 10 } }, h7(Btn, { onClick: () => load(cur) }, "重试读取")) : null
+          ),
+          h7(Notice, null, "浏览绿联云上的文件夹与文件：图片、视频会显示缩略图；单击文件或文件夹会在右侧展开详情（文件信息、标签、评分），双击文件即可在线查看（视频、音频、图片），双击文件夹进入。目录结构和视频缩略图会缓存在本机浏览器里，再次打开时先显示本地缓存并在后台核对最新内容。请先在「设置 → 账号」中登录绿联云。")
         ),
-        h7(
-          "div",
-          { className: "dc-row", style: { gap: 8, marginTop: 10, flexWrap: "wrap" } },
-          h7(SegTabs, {
-            value: filter,
-            onChange: changeFilter,
-            size: "sm",
-            options: [
-              { value: "all", label: "全部", count: files.length },
-              { value: "video", label: "视频", count: counts.video },
-              { value: "audio", label: "音频", count: counts.audio },
-              { value: "image", label: "图片", count: counts.image },
-              { value: "other", label: "其他", count: counts.other }
-            ]
-          }),
-          h7("span", { className: "dc-grow" }),
-          h7("span", { className: "dc-hint" }, "点击文件夹进入 · 点击文件在线查看")
-        ),
-        err ? h7("div", { style: { marginTop: 10 } }, h7(Notice, { tone: "error" }, err)) : null,
-        loading ? h7("div", { className: "dc-empty" }, h7(Spinner, { label: "正在读取绿联云目录…" })) : shownDirs.length || shownFiles.length ? h7(
-          "div",
-          { className: "dc-cf-grid" },
-          shownDirs.map((d) => h7(
-            "button",
-            {
-              key: "d:" + (d.path || d.name),
-              type: "button",
-              className: "dc-cf-tile",
-              title: d.path || d.name,
-              onClick: () => openDir(d.path || joinSeg(cur, d.name))
-            },
-            h7("div", { className: "dc-cf-thumb-wrap" }, h7("div", { className: "dc-cf-thumb dc-cf-thumb-icon dc-cf-folder-icon" }, "📁")),
-            h7("div", { className: "dc-cf-tile-name" }, d.name || "未命名"),
-            h7("div", { className: "dc-cf-tile-sub" }, h7("span", null, "文件夹"))
-          )),
-          shownFiles.map((f) => {
-            const kind = kindOf(f.name);
-            return h7(
-              "button",
-              {
-                key: "f:" + (f.path || f.name),
-                type: "button",
-                className: "dc-cf-tile",
-                title: f.path || f.name,
-                onClick: () => setViewing({ file: f, kind })
-              },
-              h7("div", { className: "dc-cf-thumb-wrap" }, h7(Thumb2, { kind, path: f.path, name: f.name, paused: !!viewing, cacheKey: thumbKeyOf(f) })),
-              h7("div", { className: "dc-cf-tile-name" }, f.name || "未命名"),
-              h7(
-                "div",
-                { className: "dc-cf-tile-sub" },
-                h7("span", null, KIND_LABEL[kind]),
-                h7("span", null, fmtSize(f.size)),
-                f.mtime ? h7("span", null, fmtTime(f.mtime)) : null
-              )
-            );
-          })
-        ) : h7(Empty, null, q || filter !== "all" ? "没有匹配的文件或文件夹" : "此目录下没有子文件夹或文件"),
-        err && !loading ? h7("div", { className: "dc-row", style: { marginTop: 10 } }, h7(Btn, { onClick: () => load(cur) }, "重试读取")) : null
+        selected ? h7(FileDetailSidebar, {
+          item: selected,
+          ft,
+          notify,
+          onMutate: mutateFt,
+          onOpen: () => openItem(selected),
+          onClose: () => setSelected(null)
+        }) : null
       ),
-      h7(Notice, null, "浏览绿联云上的文件夹与文件：图片、视频会显示缩略图，点击文件即可在线查看（视频、音频、图片）。目录结构和视频缩略图会缓存在本机浏览器里，再次打开时先显示本地缓存并在后台核对最新内容。请先在「设置 → 账号」中登录绿联云。"),
       viewing ? h7(PreviewDialog, { viewing, onClose: () => setViewing(null) }) : null
     );
   }
@@ -4710,6 +4981,53 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-cf-audio{display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px 8px;border:1px solid var(--dc-border-soft);border-radius:8px;background:var(--dc-bg)}
 .dc-cf-audio-icon{font-size:40px}
 .dc-cf-audio-name{font-weight:600;word-break:break-all;text-align:center}
+.dc-cf-layout{display:flex;align-items:flex-start;position:relative}
+.dc-cf-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:10px}
+.dc-cf-side{flex:0 0 380px;width:380px;max-width:100%;margin-left:-380px;position:sticky;top:10px;align-self:flex-start;max-height:calc(100vh - 120px);overflow:auto;border:1px solid var(--dc-border);border-radius:12px;background:var(--dc-bg);box-shadow:0 10px 30px rgba(0,0,0,.22);padding:14px;display:flex;flex-direction:column;gap:14px;z-index:6}
+.dc-cf-tile.is-selected{border-color:var(--dc-brand);box-shadow:0 0 0 1px var(--dc-brand) inset;background:var(--dc-hover)}
+.dc-cf-side-head{display:flex;align-items:flex-start;gap:6px}
+.dc-cf-side-title{font-weight:700;font-size:14px;word-break:break-all;flex:1;min-width:0}
+.dc-cf-side-open,.dc-cf-side-close{border:1px solid var(--dc-border-soft);background:transparent;cursor:pointer;color:var(--dc-text);border-radius:6px;padding:3px 8px;font:inherit;font-size:12px;flex:none;line-height:1.4}
+.dc-cf-side-open:hover,.dc-cf-side-close:hover{background:var(--dc-hover);color:var(--dc-brand)}
+.dc-cf-side-close{padding:3px 7px}
+.dc-cf-side-sec{border-top:1px solid var(--dc-border-soft);padding-top:12px;display:flex;flex-direction:column;gap:8px}
+.dc-cf-side-head + .dc-cf-side-sec{border-top:0;padding-top:0}
+.dc-cf-sec-title{font-size:12.5px;font-weight:700;letter-spacing:.03em;color:var(--dc-sub)}
+.dc-cf-facts{display:grid;grid-template-columns:72px minmax(0,1fr);gap:4px 10px;margin:0;font-size:12px}
+.dc-cf-fact{display:contents}
+.dc-cf-facts dt{color:var(--dc-sub)}
+.dc-cf-facts dd{margin:0;word-break:break-all}
+.dc-cf-chips{display:flex;flex-wrap:wrap;gap:6px}
+.dc-cf-chip{display:inline-flex;align-items:center;gap:6px;padding:2px 4px 2px 8px;border-radius:99px;background:var(--dc-fill);font-size:12px;max-width:100%}
+.dc-cf-chip-dot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}
+.dc-cf-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dc-cf-chip-x{border:0;background:transparent;cursor:pointer;padding:0 2px;font-size:13px;line-height:1;opacity:0;transition:opacity .12s;color:var(--dc-sub)}
+.dc-cf-chip:hover .dc-cf-chip-x,.dc-cf-chip-x:focus-visible{opacity:1}
+.dc-cf-chip-x:hover{color:#ef4444}
+.dc-cf-taglist{display:flex;flex-direction:column;gap:2px;max-height:180px;overflow:auto;border:1px solid var(--dc-border-soft);border-radius:8px;padding:4px}
+.dc-cf-tagopt{display:flex;align-items:center;gap:8px;border:0;background:transparent;cursor:pointer;text-align:left;padding:5px 8px;border-radius:6px;font-size:12.5px;width:100%;color:var(--dc-text);font-family:inherit}
+.dc-cf-tagopt:hover{background:var(--dc-hover)}
+.dc-cf-tagopt:disabled{cursor:default;opacity:.6}
+.dc-cf-tagopt-new{color:var(--dc-brand);font-weight:600}
+.dc-cf-tagopt-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dc-cf-rating-overall{display:flex;align-items:baseline;gap:8px}
+.dc-cf-rating-avg{font-size:28px;font-weight:700;line-height:1}
+.dc-cf-rating-count{font-size:12px;color:var(--dc-sub)}
+.dc-cf-rate-rows{display:flex;flex-direction:column;gap:4px}
+.dc-cf-rate-row{display:flex;align-items:center;gap:8px;font-size:12px}
+.dc-cf-rate-stars{flex:none;width:68px;color:#f5a623;font-size:12px}
+.dc-cf-rate-bar{flex:1 1 auto;height:6px;border-radius:99px;background:var(--dc-fill2);overflow:hidden;display:block}
+.dc-cf-rate-fill{display:block;height:100%;border-radius:99px;background:#f5a623}
+.dc-cf-rate-num{flex:none;width:42px;text-align:right;color:var(--dc-sub);font-variant-numeric:tabular-nums}
+.dc-cf-rate-mine{display:flex;flex-direction:column;gap:2px;margin-top:4px}
+.dc-cf-rate-mine-title{font-size:12px;color:var(--dc-sub)}
+.dc-cf-stars{display:inline-flex;gap:2px}
+.dc-cf-star{border:0;background:transparent;cursor:pointer;padding:0 1px;font-size:24px;line-height:1;color:var(--dc-border);font-family:inherit}
+.dc-cf-star.is-on{color:#f5a623}
+.dc-cf-star:disabled{cursor:default;opacity:.6}
+.dc-cf-myrating{font-size:12px;color:var(--dc-sub)}
+.dc-cf-side-err{font-size:12px;color:#ef4444;word-break:break-all}
+@media (max-width:720px){.dc-cf-side{flex-basis:100%;width:100%;margin-left:-100%}}
 `;
 
   // src/client/index.jsx

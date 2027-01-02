@@ -83,6 +83,7 @@ export function emptyStore() {
     deviceNames: {},
     tags: [],
     assignments: [],
+    ratings: [],
   }
 }
 
@@ -105,6 +106,7 @@ export function validateStore(obj) {
   }
   if (!Array.isArray(obj.tags)) bad('tags 必须是数组')
   if (!Array.isArray(obj.assignments)) bad('assignments 必须是数组')
+  if (obj.ratings !== undefined && !Array.isArray(obj.ratings)) bad('ratings 必须是数组')
   if (errors.length) return errors
 
   const tagIds = new Set()
@@ -148,6 +150,30 @@ export function validateStore(obj) {
       const key = `${a.tagId}\u0000${a.target.kind}\u0000${p}`
       if (liveAssign.has(key)) bad(`同一文件/目录存在重复标签分配：${p}`)
       else liveAssign.add(key)
+    }
+  }
+
+  const ratingIds = new Set()
+  const liveRating = new Set()
+  const ratings = obj.ratings === undefined ? [] : obj.ratings
+  for (const r of ratings) {
+    if (!isObj(r)) { bad('评分项必须是对象'); continue }
+    if (!isNonEmptyStr(r.id)) bad('评分项缺少 id')
+    else if (ratingIds.has(r.id)) bad(`评分项 id 重复：${r.id}`)
+    else ratingIds.add(r.id)
+    if (!isObj(r.target)) { bad(`评分项目标无效：${String(r.id)}`); continue }
+    if (r.target.kind !== 'file' && r.target.kind !== 'directory') bad(`评分项目标类型无效：${String(r.id)}`)
+    let p = null
+    try { p = canonicalPath(r.target.path) } catch (err) { bad(`评分项目标路径无效：${errText(err)}`) }
+    if (!isNonEmptyStr(r.deviceId)) bad(`评分项 deviceId 无效：${String(r.id)}`)
+    if (!Number.isInteger(r.score) || r.score < 1 || r.score > 5) bad(`评分项 score 无效：${String(r.id)}`)
+    if (!isNonEmptyStr(r.createdAt) || Number.isNaN(Date.parse(r.createdAt))) bad(`评分项 createdAt 无效：${String(r.id)}`)
+    if (!validTimeOrNull(r.updatedAt)) bad(`评分项 updatedAt 无效：${String(r.id)}`)
+    if (!validTimeOrNull(r.deletedAt)) bad(`评分项 deletedAt 无效：${String(r.id)}`)
+    if (!r.deletedAt && p) {
+      const key = `${r.deviceId}\u0000${r.target.kind}\u0000${p}`
+      if (liveRating.has(key)) bad(`同一设备对同一文件/目录存在重复评分：${p}`)
+      else liveRating.add(key)
     }
   }
   return errors
@@ -240,6 +266,7 @@ export function applyOperation(store, op, actor, now, opts = {}) {
   const ts = nowIso(now)
   const replay = !!opts.replay
   const next = baseClone(store)
+  if (!Array.isArray(next.ratings)) next.ratings = []
   const type = String(o.type || '')
 
   if (type === 'createTag') {
@@ -377,6 +404,69 @@ export function applyOperation(store, op, actor, now, opts = {}) {
     if (!a) return store
     a.deletedAt = ts
     a.updatedAt = ts
+    touch(next, who, ts)
+    return next
+  }
+
+  // 按名称附加标签：同名标签已存在则复用，不存在则创建；已附加时幂等返回原库。
+  if (type === 'createAndAttachTag') {
+    const name = normalizeTagName(o.name)
+    const target = normalizeTarget(o.target)
+    let tag = findLiveTagByName(next, name)
+    let changed = false
+    if (!tag) {
+      let color = null
+      if (o.color !== undefined && o.color !== null && o.color !== '') color = normalizeColor(o.color)
+      if (!color) {
+        const used = next.tags.filter((t) => !t.deletedAt).length
+        color = TAG_COLORS[used % TAG_COLORS.length]
+      }
+      tag = {
+        id: 'tag_' + crypto.randomUUID(), name, color,
+        createdAt: ts, createdBy: who.deviceId, updatedAt: ts, deletedAt: null,
+      }
+      next.tags.push(tag)
+      changed = true
+    }
+    const exists = next.assignments.some((a) => !a.deletedAt && a.tagId === tag.id
+      && a.target && a.target.kind === target.kind && a.target.path === target.path)
+    if (!exists) {
+      next.assignments.push({
+        id: 'asg_' + crypto.randomUUID(), tagId: tag.id, target,
+        createdAt: ts, createdBy: who.deviceId, updatedAt: ts, deletedAt: null,
+      })
+      changed = true
+    }
+    if (!changed) return store
+    touch(next, who, ts)
+    return next
+  }
+
+  // 评分：同一设备对同一目标只保留一条；score=0 表示清除（软删除），1..5 表示设置或改分。
+  if (type === 'setRating') {
+    const target = normalizeTarget(o.target)
+    const score = Number(o.score)
+    if (!Number.isInteger(score) || score < 0 || score > 5) throw logical('评分必须是 0 到 5 的整数')
+    const existing = next.ratings.find((r) => r && r.deviceId === who.deviceId && r.target && r.target.kind === target.kind && r.target.path === target.path)
+    if (score === 0) {
+      if (!existing || existing.deletedAt) return store
+      existing.deletedAt = ts
+      existing.updatedAt = ts
+      touch(next, who, ts)
+      return next
+    }
+    if (existing) {
+      if (!existing.deletedAt && existing.score === score) return store
+      existing.score = score
+      existing.deletedAt = null
+      existing.updatedAt = ts
+      touch(next, who, ts)
+      return next
+    }
+    next.ratings.push({
+      id: 'rat_' + crypto.randomUUID(), target, deviceId: who.deviceId, score,
+      createdAt: ts, updatedAt: ts, deletedAt: null,
+    })
     touch(next, who, ts)
     return next
   }

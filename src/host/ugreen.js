@@ -394,8 +394,11 @@ export async function listDir(paths, dirPath) {
   const files = []
   for (const f of list) {
     const mtime = Number(f.mtime) || 0
-    if (f.file_type === 1) dirs.push({ name: f.name, path: f.path, mtime })
-    else files.push({ name: f.name, path: f.path, size: Number(f.size) || 0, mtime })
+    const ctime = Number(f.ctime) || 0
+    const atime = Number(f.atime) || 0
+    const ext = String(f.ext || '').replace(/^\./, '').toLowerCase()
+    if (f.file_type === 1) dirs.push({ name: f.name, path: f.path, mtime, ctime, atime })
+    else files.push({ name: f.name, path: f.path, size: Number(f.size) || 0, mtime, ctime, atime, ext })
   }
   dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh'))
   return { path: dirPath, dirs, files }
@@ -693,3 +696,4 @@ export async function downloadText(paths, remotePath, opts = {}) {
   const buf = await downloadBuffer(paths, remotePath, opts)
   return buf.toString('utf8')
 }
+
