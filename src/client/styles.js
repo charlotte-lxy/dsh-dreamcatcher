@@ -182,6 +182,14 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-cf-tagopt:disabled{cursor:default;opacity:.6}
 .dc-cf-tagopt-new{color:var(--dc-brand);font-weight:600}
 .dc-cf-tagopt-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dc-cf-taggrp{display:flex;flex-direction:column;gap:3px;padding:2px 0}
+.dc-cf-taggrp-name{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--dc-sub);letter-spacing:.03em;padding:2px 6px;line-height:1.6;word-break:break-all}
+.dc-cf-taggrp-items{display:flex;flex-wrap:wrap;gap:4px}
+.dc-cf-taggrp-items .dc-cf-tagopt{width:auto;max-width:100%;padding:3px 7px;font-size:12px;background:var(--dc-fill);border-radius:99px;gap:5px}
+.dc-cf-taggrp-items .dc-cf-tagopt-new{background:transparent;border:1px dashed var(--dc-border)}
+.dc-cf-inherit{display:flex;flex-direction:column;gap:4px;margin-top:6px;opacity:.85}
+.dc-cf-inherit-title{font-size:11px;color:var(--dc-sub)}
+.dc-cf-chip.is-inherited{padding-right:8px;border:1px dashed var(--dc-border);background:transparent}
 .dc-cf-rating-overall{display:flex;align-items:baseline;gap:8px}
 .dc-cf-rating-avg{font-size:28px;font-weight:700;line-height:1}
 .dc-cf-rating-count{font-size:12px;color:var(--dc-sub)}

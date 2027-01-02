@@ -124,6 +124,7 @@ export function validateStore(obj) {
     if (!validTimeOrNull(g.updatedAt)) bad(`标签群组 updatedAt 无效：${String(g.id)}`)
     if (!isNonEmptyStr(g.createdBy)) bad(`标签群组 createdBy 无效：${String(g.id)}`)
     if (!validTimeOrNull(g.deletedAt)) bad(`标签群组 deletedAt 无效：${String(g.id)}`)
+    if (g.color !== undefined && (typeof g.color !== 'string' || !COLOR_RE.test(g.color))) bad(`标签群组颜色无效：${String(g.id)}`)
     if (!g.deletedAt && typeof g.name === 'string' && g.name.trim()) {
       const nk = g.name.trim().toLowerCase()
       if (liveGroupNames.has(nk)) bad(`标签群组名重复：${g.name.trim()}`)
@@ -366,8 +367,10 @@ export function applyOperation(store, op, actor, now, opts = {}) {
       if (replay) return store
       throw logical(`已存在同名标签群组「${name}」`)
     }
+    const liveGroupCount = next.tagGroups.filter((x) => !x.deletedAt).length
+    const color = o.color === undefined || o.color === null || o.color === '' ? TAG_COLORS[liveGroupCount % TAG_COLORS.length] : normalizeColor(o.color)
     next.tagGroups.push({
-      id: isNonEmptyStr(o.id) ? o.id : 'grp_' + crypto.randomUUID(), name,
+      id: isNonEmptyStr(o.id) ? o.id : 'grp_' + crypto.randomUUID(), name, color,
       createdAt: ts, createdBy: who.deviceId, updatedAt: ts, deletedAt: null,
     })
     touch(next, who, ts)
@@ -380,11 +383,13 @@ export function applyOperation(store, op, actor, now, opts = {}) {
       if (replay) return store
       throw logical('标签群组不存在或已删除')
     }
-    const name = normalizeGroupName(o.name)
+    const name = o.name === undefined ? g.name : normalizeGroupName(o.name)
     const dup = next.tagGroups.find((x) => !x.deletedAt && x.id !== g.id && String(x.name || '').trim().toLowerCase() === name.toLowerCase())
     if (dup) throw logical(`已存在同名标签群组「${name}」`)
-    if (name === g.name) return store
+    const hasColor = o.color !== undefined && o.color !== null && o.color !== ''
+    if (name === g.name && (!hasColor || normalizeColor(o.color) === g.color)) return store
     g.name = name
+    if (hasColor) g.color = normalizeColor(o.color)
     g.updatedAt = ts
     touch(next, who, ts)
     return next

@@ -654,6 +654,19 @@ assert.ok(validateStore({ ...g1, tagGroups: [{ id: 'g', name: 'x', createdAt: '2
 assert.ok(validateStore({ ...g1, tags: [...g1.tags, { id: 'tag_z', name: '悬空', color: '#4f8cff', createdAt: '2027-01-01T00:00:00.000Z', createdBy: 'x', groupId: 'grp_missing' }] }).some((m) => /不存在的标签群组/.test(m)))
 ok('标签群组：旧版库缺 tagGroups 字段兼容；重复群组 id、悬空标签引用判损坏')
 
+assert.equal(grp.color, '#4f8cff', '新建群组默认取调色板第一个颜色')
+const gColor = applyOperation(g1, { type: 'updateTagGroup', id: grp.id, color: '#22c55e' }, B, T0 + 20070)
+assert.equal(gColor.tagGroups[0].color, '#22c55e')
+assert.equal(gColor.tagGroups[0].name, '精选', '只改颜色时保留群组名')
+assert.equal(applyOperation(gColor, { type: 'updateTagGroup', id: grp.id, color: '#22c55e' }, B, T0 + 20071), gColor, '同色幂等')
+assert.throws(() => applyOperation(g1, { type: 'updateTagGroup', id: grp.id, color: 'red' }, B, T0 + 20072), /颜色无效/)
+const gColorNew = applyOperation(g1, { type: 'createTagGroup', name: '配色组', color: '#ec4899' }, B, T0 + 20073)
+assert.equal(gColorNew.tagGroups.find((x) => x.name === '配色组').color, '#ec4899')
+const gColorLegacy = { ...g1, tagGroups: [{ id: grp.id, name: grp.name, createdAt: grp.createdAt, createdBy: grp.createdBy, updatedAt: grp.updatedAt, deletedAt: null }] }
+assert.equal(validateStore(gColorLegacy).length, 0, '旧群组缺 color 字段校验通过')
+assert.ok(validateStore({ ...g1, tagGroups: [{ ...grp, color: 'blue' }] }).some((m) => /颜色无效/.test(m)))
+ok('标签群组颜色：默认色、指定色、仅改色保留名称、非法色拒绝、旧群组缺颜色兼容')
+
 // 清理临时目录
 try { fs.rmSync(tmpHome, { recursive: true, force: true }) } catch { /* ignore */ }
 clearInterval(keepAlive)

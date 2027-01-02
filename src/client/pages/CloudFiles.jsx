@@ -393,6 +393,37 @@ function DisplayPanel({ display, onChange }) {
 }
 
 // 右侧详情侧边栏：文件详情、共享标签（搜索添加 / 悬浮删除）、总评分与个人评分。
+// —— P1：常用 / 最近 / 推荐 + 目录标签继承（读侧计算，不写入共享存储）——
+const CF_RECENT_KEY = 'dc.cloudfiles.recentTags.v1'
+function readRecentTagIds() {
+  try { const a = JSON.parse(localStorage.getItem(CF_RECENT_KEY) || '[]'); return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : [] } catch { return [] }
+}
+function rememberRecentTag(id) {
+  if (!id) return
+  try { const a = readRecentTagIds().filter((x) => x !== id); a.unshift(id); localStorage.setItem(CF_RECENT_KEY, JSON.stringify(a.slice(0, 16))) } catch { /* ignore */ }
+}
+const cfPathNorm = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '') || '/'
+function cfIsAncestor(dir, path) {
+  const d = cfPathNorm(dir)
+  const p = cfPathNorm(path)
+  if (!d || d === p) return false
+  return d === '/' ? p.startsWith('/') : p.startsWith(d + '/')
+}
+function inheritedTagIds(assignments, path) {
+  const ids = []
+  for (const a of assignments) {
+    if (!a || a.deletedAt || !a.target || a.target.kind !== 'directory') continue
+    if (!cfIsAncestor(a.target.path, path)) continue
+    if (!ids.includes(a.tagId)) ids.push(a.tagId)
+  }
+  return ids
+}
+function cfParentPath(p) {
+  const s = cfPathNorm(p)
+  const i = s.lastIndexOf('/')
+  return i <= 0 ? '/' : s.slice(0, i)
+}
+
 function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, onRetry, notify }) {
   const kind = item.kind
   const target = { kind, path: item.path }
@@ -400,47 +431,97 @@ function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, onRetry, notif
   const liveTags = (store.tags || []).filter((t) => t && !t.deletedAt)
   const liveAssign = (store.assignments || []).filter((a) => a && !a.deletedAt)
   const liveRatings = (store.ratings || []).filter((r) => r && !r.deletedAt)
+  const liveGroups = ((store && store.tagGroups) || []).filter((g) => g && !g.deletedAt)
   const deviceId = (ft && ft.config && ft.config.deviceId) || ''
   const attached = liveAssign
     .filter((a) => a.target && a.target.kind === kind && a.target.path === item.path)
     .map((a) => liveTags.find((t) => t.id === a.tagId))
     .filter(Boolean)
   const attachedIds = new Set(attached.map((t) => t.id))
+  const inheritedIdsAll = inheritedTagIds(liveAssign, item.path)
+  const inheritedIdSet = new Set(inheritedIdsAll)
+  const inherited = inheritedIdsAll
+    .filter((id) => !attachedIds.has(id))
+    .map((id) => liveTags.find((t) => t.id === id))
+    .filter(Boolean)
   const [q, setQ] = React.useState('')
   const [busy, setBusy] = React.useState('')
   const [err, setErr] = React.useState('')
   const [hoverStar, setHoverStar] = React.useState(0)
+  const [recent, setRecent] = React.useState(() => readRecentTagIds())
 
-  React.useEffect(() => { setQ(''); setBusy(''); setErr(''); setHoverStar(0) }, [kind, item.path])
+  React.useEffect(() => { setQ(''); setBusy(''); setErr(''); setHoverStar(0); setRecent(readRecentTagIds()) }, [kind, item.path])
 
   const enabled = !!(ft && ft.config && ft.config.enabled)
   const query = q.trim()
   const ql = query.toLowerCase()
-  const candidates = liveTags
-    .filter((t) => !attachedIds.has(t.id))
-    .filter((t) => !ql || String(t.name || '').toLowerCase().includes(ql))
+  const groupOf = (t) => (t && t.groupId ? liveGroups.find((g) => g.id === t.groupId) || null : null)
+  const groupNameMatches = (t) => { const g = groupOf(t); return !!g && String(g.name || '').toLowerCase().includes(ql) }
+  const available = liveTags
+    .filter((t) => !attachedIds.has(t.id) && !inheritedIdSet.has(t.id))
     .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh'))
+  const qCandidates = query
+    ? available.filter((t) => String(t.name || '').toLowerCase().includes(ql) || groupNameMatches(t))
+    : []
   const exact = query ? liveTags.find((t) => String(t.name || '').trim().toLowerCase() === ql) : null
   const canCreate = !!query && !exact
+  const useCount = new Map()
+  for (const a of liveAssign) useCount.set(a.tagId, (useCount.get(a.tagId) || 0) + 1)
+  const popular = available
+    .filter((t) => useCount.get(t.id))
+    .sort((a, b) => (useCount.get(b.id) || 0) - (useCount.get(a.id) || 0))
+    .slice(0, 8)
+  const recentTags = []
+  for (const id of recent) {
+    const t = liveTags.find((x) => x.id === id)
+    if (t && !attachedIds.has(t.id) && !inheritedIdSet.has(t.id) && !recentTags.some((x) => x.id === t.id)) recentTags.push(t)
+    if (recentTags.length >= 8) break
+  }
+  const recCount = new Map()
+  const parent = cfParentPath(item.path)
+  for (const a of liveAssign) {
+    if (!a.target || cfPathNorm(a.target.path) === cfPathNorm(item.path)) continue
+    if (cfParentPath(a.target.path) !== parent) continue
+    recCount.set(a.tagId, (recCount.get(a.tagId) || 0) + 1)
+  }
+  const recommended = [...recCount.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([id]) => liveTags.find((t) => t.id === id))
+    .filter((t) => t && !attachedIds.has(t.id) && !inheritedIdSet.has(t.id))
+    .slice(0, 8)
 
   const run = async (key, op) => {
-    if (busy) return
+    if (busy) return null
     setBusy(key); setErr('')
     try {
-      await onMutate(op)
+      const res = await onMutate(op)
+      return res === undefined ? true : res
     } catch (e) {
       setErr(errText(e))
       if (notify) notify(errText(e), 'error')
+      return null
     } finally { setBusy('') }
   }
-  const attach = (t) => run('tag:' + t.id, { type: 'attachTag', tagId: t.id, target })
+  const recentAfter = (id) => { if (!id) return; rememberRecentTag(id); setRecent(readRecentTagIds()) }
+  const attach = async (t) => {
+    const ok = await run('tag:' + t.id, { type: 'attachTag', tagId: t.id, target })
+    if (ok) recentAfter(t.id)
+  }
   const detach = (t) => run('tag:' + t.id, { type: 'detachTag', tagId: t.id, target })
-  const createAndAttach = () => { if (query) run('tag:new', { type: 'createAndAttachTag', name: query, target }) }
+  const createAndAttach = async () => {
+    if (!query) return
+    const res = await run('tag:new', { type: 'createAndAttachTag', name: query, target })
+    if (!res) return
+    setQ('')
+    const tags = (res && res.store && Array.isArray(res.store.tags)) ? res.store.tags : []
+    const hit = tags.find((t) => t && !t.deletedAt && String(t.name || '').trim().toLowerCase() === ql)
+    if (hit) recentAfter(hit.id)
+  }
   const onTagKey = (e) => {
     if (e.key !== 'Enter') return
     e.preventDefault()
     if (exact) {
-      if (!attachedIds.has(exact.id)) attach(exact)
+      if (!attachedIds.has(exact.id) && !inheritedIdSet.has(exact.id)) attach(exact)
     } else if (canCreate) createAndAttach()
   }
 
@@ -461,6 +542,33 @@ function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, onRetry, notif
       h('span', { className: 'dc-cf-rate-bar' }, h('span', { className: 'dc-cf-rate-fill', style: { width: pct + '%' } })),
       h('span', { className: 'dc-cf-rate-num' }, `${c}/${summary.count}`))
   })
+
+  const renderOpt = (t) => h('button', {
+    key: t.id, type: 'button', className: 'dc-cf-tagopt', disabled: !!busy, title: t.name,
+    onClick: () => attach(t),
+  },
+    h('span', { className: 'dc-cf-chip-dot', style: { background: t.color || '#4f8cff' } }),
+    h('span', { className: 'dc-cf-tagopt-name' }, t.name),
+    busy === 'tag:' + t.id ? h('span', { className: 'dc-hint' }, '添加中…') : null)
+  const groupList = (list) => {
+    const map = new Map()
+    for (const t of list) {
+      const g = groupOf(t)
+      const key = g ? g.id : ''
+      const row = map.get(key) || { key, name: g ? g.name : '未分组', color: g ? (g.color || '#4f8cff') : '', items: [] }
+      row.items.push(t)
+      map.set(key, row)
+    }
+    return [...map.values()].sort((a, b) => (a.key === '' ? 1 : 0) - (b.key === '' ? 1 : 0) || a.name.localeCompare(b.name, 'zh'))
+  }
+  const renderGroup = (grp) => h('div', { key: 'g:' + (grp.key || '_none'), className: 'dc-cf-taggrp' },
+    h('div', { className: 'dc-cf-taggrp-name' }, grp.color ? h('span', { className: 'dc-cf-chip-dot', style: { background: grp.color } }) : null, grp.name),
+    h('div', { className: 'dc-cf-taggrp-items' }, grp.items.map(renderOpt)))
+  const renderQuick = (label, list) => (list.length
+    ? h('div', { className: 'dc-cf-taggrp' },
+      h('div', { className: 'dc-cf-taggrp-name' }, label),
+      h('div', { className: 'dc-cf-taggrp-items' }, list.map(renderOpt)))
+    : null)
 
   const syncState = (ft && ft.sync && ft.sync.state) || ''
   const pendingCount = Number(ft && ft.pendingCount) || 0
@@ -496,21 +604,30 @@ function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, onRetry, notif
                 type: 'button', className: 'dc-cf-chip-x', title: `移除标签「${t.name}」`, 'aria-label': `移除标签 ${t.name}`,
                 disabled: !!busy, onClick: () => detach(t),
               }, '×'))))
-            : h('div', { className: 'dc-hint' }, '还没有标签'),
+            : (inherited.length ? null : h('div', { className: 'dc-hint' }, '还没有标签')),
+          inherited.length
+            ? h('div', { className: 'dc-cf-inherit' },
+              h('div', { className: 'dc-cf-inherit-title' }, '继承自上级文件夹（只读）'),
+              h('div', { className: 'dc-cf-chips' }, inherited.map((t) => h('span', { key: 'inh-' + t.id, className: 'dc-cf-chip is-inherited', title: `继承自上级文件夹：${t.name}` },
+                h('span', { className: 'dc-cf-chip-dot', style: { background: t.color || '#4f8cff' } }),
+                h('span', { className: 'dc-cf-chip-name' }, t.name)))))
+            : null,
           h('input', {
             className: 'dc-input', placeholder: '搜索或输入标签，回车添加 / 新建…', value: q, 'aria-label': '添加标签',
             onChange: (e) => setQ(e.target.value), onKeyDown: onTagKey,
           }),
           h('div', { className: 'dc-cf-taglist' },
-            candidates.length
-              ? candidates.map((t) => h('button', {
-                key: t.id, type: 'button', className: 'dc-cf-tagopt', disabled: !!busy, title: t.name,
-                onClick: () => attach(t),
-              },
-                h('span', { className: 'dc-cf-chip-dot', style: { background: t.color || '#4f8cff' } }),
-                h('span', { className: 'dc-cf-tagopt-name' }, t.name),
-                busy === 'tag:' + t.id ? h('span', { className: 'dc-hint' }, '添加中…') : null))
-              : (canCreate ? null : h('div', { className: 'dc-hint', style: { padding: '6px 8px' } }, query ? '没有匹配的标签' : '所有标签都已添加')),
+            query
+              ? (qCandidates.length
+                ? groupList(qCandidates).map(renderGroup)
+                : (canCreate ? null : h('div', { className: 'dc-hint', style: { padding: '6px 8px' } }, '没有匹配的标签')))
+              : h(React.Fragment, null,
+                renderQuick('常用', popular),
+                renderQuick('最近使用', recentTags),
+                renderQuick('推荐（同目录常用）', recommended),
+                available.length
+                  ? groupList(available).map(renderGroup)
+                  : h('div', { className: 'dc-hint', style: { padding: '6px 8px' } }, '所有标签都已添加')),
             canCreate ? h('button', { type: 'button', className: 'dc-cf-tagopt dc-cf-tagopt-new', disabled: !!busy, onClick: createAndAttach },
               h('span', null, '＋'),
               h('span', null, `创建「${query}」并添加`)) : null))
@@ -671,6 +788,9 @@ export function CloudFiles({ notify }) {
     const ids = []
     for (const a of sharedAssign) {
       if (a.target && a.target.kind === kind && a.target.path === path && tagById[a.tagId] && !ids.includes(a.tagId)) ids.push(a.tagId)
+    }
+    for (const id of inheritedTagIds(sharedAssign, path)) {
+      if (tagById[id] && !ids.includes(id)) ids.push(id)
     }
     return ids.map((id) => tagById[id])
   }

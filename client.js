@@ -2645,6 +2645,45 @@ var __dshDreamCatcherClient = (() => {
       h7("div", { className: "dc-cf-pop-hint" }, "上传日期取 NAS 的创建时间；文件夹只显示名称和标签，评分显示所有设备的平均分。")
     );
   }
+  var CF_RECENT_KEY = "dc.cloudfiles.recentTags.v1";
+  function readRecentTagIds() {
+    try {
+      const a = JSON.parse(localStorage.getItem(CF_RECENT_KEY) || "[]");
+      return Array.isArray(a) ? a.filter((x) => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+  function rememberRecentTag(id) {
+    if (!id) return;
+    try {
+      const a = readRecentTagIds().filter((x) => x !== id);
+      a.unshift(id);
+      localStorage.setItem(CF_RECENT_KEY, JSON.stringify(a.slice(0, 16)));
+    } catch {
+    }
+  }
+  var cfPathNorm = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+  function cfIsAncestor(dir, path) {
+    const d = cfPathNorm(dir);
+    const p = cfPathNorm(path);
+    if (!d || d === p) return false;
+    return d === "/" ? p.startsWith("/") : p.startsWith(d + "/");
+  }
+  function inheritedTagIds(assignments, path) {
+    const ids = [];
+    for (const a of assignments) {
+      if (!a || a.deletedAt || !a.target || a.target.kind !== "directory") continue;
+      if (!cfIsAncestor(a.target.path, path)) continue;
+      if (!ids.includes(a.tagId)) ids.push(a.tagId);
+    }
+    return ids;
+  }
+  function cfParentPath(p) {
+    const s = cfPathNorm(p);
+    const i = s.lastIndexOf("/");
+    return i <= 0 ? "/" : s.slice(0, i);
+  }
   function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, onRetry, notify }) {
     const kind = item.kind;
     const target = { kind, path: item.path };
@@ -2652,48 +2691,93 @@ var __dshDreamCatcherClient = (() => {
     const liveTags = (store.tags || []).filter((t) => t && !t.deletedAt);
     const liveAssign = (store.assignments || []).filter((a) => a && !a.deletedAt);
     const liveRatings = (store.ratings || []).filter((r) => r && !r.deletedAt);
+    const liveGroups = (store && store.tagGroups || []).filter((g) => g && !g.deletedAt);
     const deviceId = ft && ft.config && ft.config.deviceId || "";
     const attached = liveAssign.filter((a) => a.target && a.target.kind === kind && a.target.path === item.path).map((a) => liveTags.find((t) => t.id === a.tagId)).filter(Boolean);
     const attachedIds = new Set(attached.map((t) => t.id));
+    const inheritedIdsAll = inheritedTagIds(liveAssign, item.path);
+    const inheritedIdSet = new Set(inheritedIdsAll);
+    const inherited = inheritedIdsAll.filter((id) => !attachedIds.has(id)).map((id) => liveTags.find((t) => t.id === id)).filter(Boolean);
     const [q, setQ] = React7.useState("");
     const [busy, setBusy] = React7.useState("");
     const [err, setErr] = React7.useState("");
     const [hoverStar, setHoverStar] = React7.useState(0);
+    const [recent, setRecent] = React7.useState(() => readRecentTagIds());
     React7.useEffect(() => {
       setQ("");
       setBusy("");
       setErr("");
       setHoverStar(0);
+      setRecent(readRecentTagIds());
     }, [kind, item.path]);
     const enabled = !!(ft && ft.config && ft.config.enabled);
     const query = q.trim();
     const ql = query.toLowerCase();
-    const candidates = liveTags.filter((t) => !attachedIds.has(t.id)).filter((t) => !ql || String(t.name || "").toLowerCase().includes(ql)).sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "zh"));
+    const groupOf = (t) => t && t.groupId ? liveGroups.find((g) => g.id === t.groupId) || null : null;
+    const groupNameMatches = (t) => {
+      const g = groupOf(t);
+      return !!g && String(g.name || "").toLowerCase().includes(ql);
+    };
+    const available = liveTags.filter((t) => !attachedIds.has(t.id) && !inheritedIdSet.has(t.id)).sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "zh"));
+    const qCandidates = query ? available.filter((t) => String(t.name || "").toLowerCase().includes(ql) || groupNameMatches(t)) : [];
     const exact = query ? liveTags.find((t) => String(t.name || "").trim().toLowerCase() === ql) : null;
     const canCreate = !!query && !exact;
+    const useCount = /* @__PURE__ */ new Map();
+    for (const a of liveAssign) useCount.set(a.tagId, (useCount.get(a.tagId) || 0) + 1);
+    const popular = available.filter((t) => useCount.get(t.id)).sort((a, b) => (useCount.get(b.id) || 0) - (useCount.get(a.id) || 0)).slice(0, 8);
+    const recentTags = [];
+    for (const id of recent) {
+      const t = liveTags.find((x) => x.id === id);
+      if (t && !attachedIds.has(t.id) && !inheritedIdSet.has(t.id) && !recentTags.some((x) => x.id === t.id)) recentTags.push(t);
+      if (recentTags.length >= 8) break;
+    }
+    const recCount = /* @__PURE__ */ new Map();
+    const parent = cfParentPath(item.path);
+    for (const a of liveAssign) {
+      if (!a.target || cfPathNorm(a.target.path) === cfPathNorm(item.path)) continue;
+      if (cfParentPath(a.target.path) !== parent) continue;
+      recCount.set(a.tagId, (recCount.get(a.tagId) || 0) + 1);
+    }
+    const recommended = [...recCount.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => liveTags.find((t) => t.id === id)).filter((t) => t && !attachedIds.has(t.id) && !inheritedIdSet.has(t.id)).slice(0, 8);
     const run = async (key, op) => {
-      if (busy) return;
+      if (busy) return null;
       setBusy(key);
       setErr("");
       try {
-        await onMutate(op);
+        const res = await onMutate(op);
+        return res === void 0 ? true : res;
       } catch (e) {
         setErr(errText(e));
         if (notify) notify(errText(e), "error");
+        return null;
       } finally {
         setBusy("");
       }
     };
-    const attach = (t) => run("tag:" + t.id, { type: "attachTag", tagId: t.id, target });
+    const recentAfter = (id) => {
+      if (!id) return;
+      rememberRecentTag(id);
+      setRecent(readRecentTagIds());
+    };
+    const attach = async (t) => {
+      const ok = await run("tag:" + t.id, { type: "attachTag", tagId: t.id, target });
+      if (ok) recentAfter(t.id);
+    };
     const detach = (t) => run("tag:" + t.id, { type: "detachTag", tagId: t.id, target });
-    const createAndAttach = () => {
-      if (query) run("tag:new", { type: "createAndAttachTag", name: query, target });
+    const createAndAttach = async () => {
+      if (!query) return;
+      const res = await run("tag:new", { type: "createAndAttachTag", name: query, target });
+      if (!res) return;
+      setQ("");
+      const tags = res && res.store && Array.isArray(res.store.tags) ? res.store.tags : [];
+      const hit = tags.find((t) => t && !t.deletedAt && String(t.name || "").trim().toLowerCase() === ql);
+      if (hit) recentAfter(hit.id);
     };
     const onTagKey = (e) => {
       if (e.key !== "Enter") return;
       e.preventDefault();
       if (exact) {
-        if (!attachedIds.has(exact.id)) attach(exact);
+        if (!attachedIds.has(exact.id) && !inheritedIdSet.has(exact.id)) attach(exact);
       } else if (canCreate) createAndAttach();
     };
     const summary = ratingSummary(store.ratings, target);
@@ -2717,6 +2801,43 @@ var __dshDreamCatcherClient = (() => {
         h7("span", { className: "dc-cf-rate-num" }, `${c}/${summary.count}`)
       );
     });
+    const renderOpt = (t) => h7(
+      "button",
+      {
+        key: t.id,
+        type: "button",
+        className: "dc-cf-tagopt",
+        disabled: !!busy,
+        title: t.name,
+        onClick: () => attach(t)
+      },
+      h7("span", { className: "dc-cf-chip-dot", style: { background: t.color || "#4f8cff" } }),
+      h7("span", { className: "dc-cf-tagopt-name" }, t.name),
+      busy === "tag:" + t.id ? h7("span", { className: "dc-hint" }, "添加中…") : null
+    );
+    const groupList = (list) => {
+      const map = /* @__PURE__ */ new Map();
+      for (const t of list) {
+        const g = groupOf(t);
+        const key = g ? g.id : "";
+        const row = map.get(key) || { key, name: g ? g.name : "未分组", color: g ? g.color || "#4f8cff" : "", items: [] };
+        row.items.push(t);
+        map.set(key, row);
+      }
+      return [...map.values()].sort((a, b) => (a.key === "" ? 1 : 0) - (b.key === "" ? 1 : 0) || a.name.localeCompare(b.name, "zh"));
+    };
+    const renderGroup = (grp) => h7(
+      "div",
+      { key: "g:" + (grp.key || "_none"), className: "dc-cf-taggrp" },
+      h7("div", { className: "dc-cf-taggrp-name" }, grp.color ? h7("span", { className: "dc-cf-chip-dot", style: { background: grp.color } }) : null, grp.name),
+      h7("div", { className: "dc-cf-taggrp-items" }, grp.items.map(renderOpt))
+    );
+    const renderQuick = (label, list) => list.length ? h7(
+      "div",
+      { className: "dc-cf-taggrp" },
+      h7("div", { className: "dc-cf-taggrp-name" }, label),
+      h7("div", { className: "dc-cf-taggrp-items" }, list.map(renderOpt))
+    ) : null;
     const syncState = ft && ft.sync && ft.sync.state || "";
     const pendingCount = Number(ft && ft.pendingCount) || 0;
     return h7(
@@ -2767,7 +2888,18 @@ var __dshDreamCatcherClient = (() => {
               disabled: !!busy,
               onClick: () => detach(t)
             }, "×")
-          ))) : h7("div", { className: "dc-hint" }, "还没有标签"),
+          ))) : inherited.length ? null : h7("div", { className: "dc-hint" }, "还没有标签"),
+          inherited.length ? h7(
+            "div",
+            { className: "dc-cf-inherit" },
+            h7("div", { className: "dc-cf-inherit-title" }, "继承自上级文件夹（只读）"),
+            h7("div", { className: "dc-cf-chips" }, inherited.map((t) => h7(
+              "span",
+              { key: "inh-" + t.id, className: "dc-cf-chip is-inherited", title: `继承自上级文件夹：${t.name}` },
+              h7("span", { className: "dc-cf-chip-dot", style: { background: t.color || "#4f8cff" } }),
+              h7("span", { className: "dc-cf-chip-name" }, t.name)
+            )))
+          ) : null,
           h7("input", {
             className: "dc-input",
             placeholder: "搜索或输入标签，回车添加 / 新建…",
@@ -2779,20 +2911,14 @@ var __dshDreamCatcherClient = (() => {
           h7(
             "div",
             { className: "dc-cf-taglist" },
-            candidates.length ? candidates.map((t) => h7(
-              "button",
-              {
-                key: t.id,
-                type: "button",
-                className: "dc-cf-tagopt",
-                disabled: !!busy,
-                title: t.name,
-                onClick: () => attach(t)
-              },
-              h7("span", { className: "dc-cf-chip-dot", style: { background: t.color || "#4f8cff" } }),
-              h7("span", { className: "dc-cf-tagopt-name" }, t.name),
-              busy === "tag:" + t.id ? h7("span", { className: "dc-hint" }, "添加中…") : null
-            )) : canCreate ? null : h7("div", { className: "dc-hint", style: { padding: "6px 8px" } }, query ? "没有匹配的标签" : "所有标签都已添加"),
+            query ? qCandidates.length ? groupList(qCandidates).map(renderGroup) : canCreate ? null : h7("div", { className: "dc-hint", style: { padding: "6px 8px" } }, "没有匹配的标签") : h7(
+              React7.Fragment,
+              null,
+              renderQuick("常用", popular),
+              renderQuick("最近使用", recentTags),
+              renderQuick("推荐（同目录常用）", recommended),
+              available.length ? groupList(available).map(renderGroup) : h7("div", { className: "dc-hint", style: { padding: "6px 8px" } }, "所有标签都已添加")
+            ),
             canCreate ? h7(
               "button",
               { type: "button", className: "dc-cf-tagopt dc-cf-tagopt-new", disabled: !!busy, onClick: createAndAttach },
@@ -3005,6 +3131,9 @@ var __dshDreamCatcherClient = (() => {
       const ids = [];
       for (const a of sharedAssign) {
         if (a.target && a.target.kind === kind && a.target.path === path && tagById[a.tagId] && !ids.includes(a.tagId)) ids.push(a.tagId);
+      }
+      for (const id of inheritedTagIds(sharedAssign, path)) {
+        if (tagById[id] && !ids.includes(id)) ids.push(id);
       }
       return ids.map((id) => tagById[id]);
     };
@@ -3993,6 +4122,10 @@ var __dshDreamCatcherClient = (() => {
         notify(`群组已改名为「${name}」`);
       }
     };
+    const setGroupColor = async (g, color) => {
+      const r = await mutate({ type: "updateTagGroup", id: g.id, color });
+      if (r) notify(`已更新群组「${g.name}」的颜色`);
+    };
     const removeGroup = async (g) => {
       const r = await mutate({ type: "deleteTagGroup", id: g.id });
       if (r) {
@@ -4154,7 +4287,21 @@ var __dshDreamCatcherClient = (() => {
               h9(TextInput, { value: editGroupName, maxLength: 40, style: { width: 180 }, onChange: setEditGroupName }),
               h9(Btn, { size: "sm", variant: "primary", onClick: () => renameGroup(g), disabled: busy === "mutate" }, "保存"),
               h9(Btn, { size: "sm", onClick: () => setEditingGroupId(null) }, "取消")
-            ) : h9("span", { className: "dc-file-name", style: { flex: "1 1 auto" } }, g.name),
+            ) : h9(
+              "span",
+              { className: "dc-row", style: { flex: "1 1 auto", gap: 8, alignItems: "center", minWidth: 0 } },
+              h9("span", { style: { width: 10, height: 10, borderRadius: "50%", flex: "0 0 auto", background: g.color || "#4f8cff" } }),
+              h9("span", { className: "dc-file-name", style: { minWidth: 0 } }, g.name)
+            ),
+            editingGroupId === g.id ? null : h9("input", {
+              type: "color",
+              value: (g.color || "#4f8cff").toLowerCase(),
+              title: "群组颜色",
+              "aria-label": `群组「${g.name}」的颜色`,
+              style: { width: 30, height: 24, padding: 0, border: "none", background: "transparent", cursor: "pointer" },
+              disabled: busy === "mutate",
+              onChange: (e) => setGroupColor(g, e.target.value)
+            }),
             h9("span", { className: "dc-hint" }, `${liveTags.filter((t) => t.groupId === g.id).length} 个标签`),
             editingGroupId === g.id ? null : h9(Btn, { size: "sm", onClick: () => {
               setEditingGroupId(g.id);
@@ -5482,6 +5629,14 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-cf-tagopt:disabled{cursor:default;opacity:.6}
 .dc-cf-tagopt-new{color:var(--dc-brand);font-weight:600}
 .dc-cf-tagopt-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dc-cf-taggrp{display:flex;flex-direction:column;gap:3px;padding:2px 0}
+.dc-cf-taggrp-name{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--dc-sub);letter-spacing:.03em;padding:2px 6px;line-height:1.6;word-break:break-all}
+.dc-cf-taggrp-items{display:flex;flex-wrap:wrap;gap:4px}
+.dc-cf-taggrp-items .dc-cf-tagopt{width:auto;max-width:100%;padding:3px 7px;font-size:12px;background:var(--dc-fill);border-radius:99px;gap:5px}
+.dc-cf-taggrp-items .dc-cf-tagopt-new{background:transparent;border:1px dashed var(--dc-border)}
+.dc-cf-inherit{display:flex;flex-direction:column;gap:4px;margin-top:6px;opacity:.85}
+.dc-cf-inherit-title{font-size:11px;color:var(--dc-sub)}
+.dc-cf-chip.is-inherited{padding-right:8px;border:1px dashed var(--dc-border);background:transparent}
 .dc-cf-rating-overall{display:flex;align-items:baseline;gap:8px}
 .dc-cf-rating-avg{font-size:28px;font-weight:700;line-height:1}
 .dc-cf-rating-count{font-size:12px;color:var(--dc-sub)}

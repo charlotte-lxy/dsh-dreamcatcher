@@ -197,6 +197,10 @@ export function FileTagsPage({ notify }) {
     const r = await mutate({ type: 'updateTagGroup', id: g.id, name })
     if (r) { setEditingGroupId(null); notify(`群组已改名为「${name}」`) }
   }
+  const setGroupColor = async (g, color) => {
+    const r = await mutate({ type: 'updateTagGroup', id: g.id, color })
+    if (r) notify(`已更新群组「${g.name}」的颜色`)
+  }
   const removeGroup = async (g) => {
     const r = await mutate({ type: 'deleteTagGroup', id: g.id })
     if (r) { setDelGroup(null); notify(`已删除群组「${g.name}」，其中的标签已变为未分组`) }
@@ -315,7 +319,14 @@ export function FileTagsPage({ notify }) {
                 h(TextInput, { value: editGroupName, maxLength: 40, style: { width: 180 }, onChange: setEditGroupName }),
                 h(Btn, { size: 'sm', variant: 'primary', onClick: () => renameGroup(g), disabled: busy === 'mutate' }, '保存'),
                 h(Btn, { size: 'sm', onClick: () => setEditingGroupId(null) }, '取消'))
-              : h('span', { className: 'dc-file-name', style: { flex: '1 1 auto' } }, g.name),
+              : h('span', { className: 'dc-row', style: { flex: '1 1 auto', gap: 8, alignItems: 'center', minWidth: 0 } },
+                h('span', { style: { width: 10, height: 10, borderRadius: '50%', flex: '0 0 auto', background: g.color || '#4f8cff' } }),
+                h('span', { className: 'dc-file-name', style: { minWidth: 0 } }, g.name)),
+            editingGroupId === g.id ? null : h('input', {
+              type: 'color', value: (g.color || '#4f8cff').toLowerCase(), title: '群组颜色', 'aria-label': `群组「${g.name}」的颜色`,
+              style: { width: 30, height: 24, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' },
+              disabled: busy === 'mutate', onChange: (e) => setGroupColor(g, e.target.value),
+            }),
             h('span', { className: 'dc-hint' }, `${liveTags.filter((t) => t.groupId === g.id).length} 个标签`),
             editingGroupId === g.id ? null : h(Btn, { size: 'sm', onClick: () => { setEditingGroupId(g.id); setEditGroupName(g.name) }, disabled: busy === 'mutate' }, '改名'),
             h(Btn, { size: 'sm', variant: 'danger', onClick: () => setDelGroup(g), disabled: busy === 'mutate' }, '删除'),
