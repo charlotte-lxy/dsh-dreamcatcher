@@ -697,7 +697,12 @@ export class App {
       case 'history:list': return listSearchHistory(this.paths)
       case 'history:add': return addSearchHistory(this.paths, String(args.type || ''), args.url, args.meta)
       case 'history:remove': return removeSearchHistory(this.paths, String(args.type || ''), args.url)
-      case 'filetags:get': return this.fileTags.getState()
+      case 'filetags:get': {
+        const state = this.fileTags.getState()
+        // 插件重启后若缓存里还有未上传的本地修改，自动在后台继续上传
+        if (state.pendingCount && (state.sync.state === 'idle' || state.sync.state === 'synced')) this.fileTags.resume()
+        return state
+      }
       case 'filetags:sync': return await this.fileTags.syncNow()
       case 'filetags:saveConfig': {
         const state = this.fileTags.updateConfig(args && typeof args === 'object' ? args : {})

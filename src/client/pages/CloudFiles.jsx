@@ -272,7 +272,7 @@ function ratingSummary(ratings, target) {
 }
 
 // 右侧详情侧边栏：文件详情、共享标签（搜索添加 / 悬浮删除）、总评分与个人评分。
-function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, notify }) {
+function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, onRetry, notify }) {
   const kind = item.kind
   const target = { kind, path: item.path }
   const store = (ft && ft.store) || { tags: [], assignments: [], ratings: [] }
@@ -340,6 +340,9 @@ function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, notify }) {
       h('span', { className: 'dc-cf-rate-bar' }, h('span', { className: 'dc-cf-rate-fill', style: { width: pct + '%' } })),
       h('span', { className: 'dc-cf-rate-num' }, `${c}/${summary.count}`))
   })
+
+  const syncState = (ft && ft.sync && ft.sync.state) || ''
+  const pendingCount = Number(ft && ft.pendingCount) || 0
 
   return h('aside', { className: 'dc-cf-side', 'aria-label': '文件详情' },
     h('div', { className: 'dc-cf-side-head' },
@@ -415,6 +418,17 @@ function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, notify }) {
           }, '★'))),
         h('div', { className: 'dc-cf-myrating' }, busy === 'rate' ? '保存评分中…' : (myScore ? `我的评分：${myScore} 星（点击已选中的星可清除）` : '未评分 · 0 分不计入总评'))))
       : null,
+    enabled ? (syncState === 'error'
+      ? h('div', { className: 'dc-cf-side-sync' },
+        h('span', { className: 'dc-cf-side-err' }, '后台同步失败：' + ((ft.sync && ft.sync.error) || '未知错误') + '（本机修改已保留）'),
+        h('button', { type: 'button', className: 'dc-cf-side-open', onClick: onRetry }, '重试上传'))
+      : syncState === 'corrupt'
+        ? h('div', { className: 'dc-cf-side-sync' }, h('span', { className: 'dc-cf-side-err' }, '共享标签文件已损坏，自动同步已停止，请到「共享文件标签」页面处理。'))
+        : syncState === 'syncing'
+          ? h('div', { className: 'dc-cf-side-sync' }, h('span', { className: 'dc-hint' }, pendingCount ? `本机已保存，正在后台上传…（待上传 ${pendingCount} 项）` : '正在后台同步共享标签…'))
+          : pendingCount > 0
+            ? h('div', { className: 'dc-cf-side-sync' }, h('span', { className: 'dc-hint' }, `本机已保存，待上传 ${pendingCount} 项`))
+            : null) : null,
     err ? h('div', { className: 'dc-cf-side-err' }, err) : null
   )
 }
@@ -473,7 +487,14 @@ export function CloudFiles({ notify }) {
 
   React.useEffect(() => {
     let alive = true
-    rpc('filetags:get').then((s) => { if (alive) setFt(s) }, () => {})
+    rpc('filetags:get').then((s) => {
+      if (!alive) return
+      setFt(s)
+      // 先用本机缓存展示标签，再在后台向 NAS 拉取最新共享标签库
+      if (s && s.configured && s.config && s.config.enabled && s.sync && s.sync.state !== 'corrupt') {
+        rpc('filetags:sync').then((s2) => { if (alive && s2) setFt(s2) }, () => {})
+      }
+    }, () => {})
     const off = subscribeEvents((channel, args) => {
       if (channel === 'filetags:state' && args) setFt(args)
     })
@@ -485,6 +506,15 @@ export function CloudFiles({ notify }) {
     if (s) setFt(s)
     return s
   }, [])
+
+  const retryFt = React.useCallback(async () => {
+    try {
+      const s = await rpc('filetags:retry')
+      if (s) setFt(s)
+    } catch (e) {
+      if (notify) notify(errText(e), 'error')
+    }
+  }, [notify])
 
   const counts = React.useMemo(() => {
     const c = { video: 0, audio: 0, image: 0, other: 0 }
@@ -622,6 +652,7 @@ export function CloudFiles({ notify }) {
       selected && sideOpen ? h(FileDetailSidebar, {
         item: selected, ft, notify,
         onMutate: mutateFt,
+        onRetry: retryFt,
         onOpen: () => openNow(selected),
         onClose: () => { clearClickTimer(); setSelected(null); setSideOpen(false) },
       }) : null),

@@ -199,5 +199,6 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-cf-star:disabled{cursor:default;opacity:.6}
 .dc-cf-myrating{font-size:12px;color:var(--dc-sub)}
 .dc-cf-side-err{font-size:12px;color:#ef4444;word-break:break-all}
+.dc-cf-side-sync{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 @media (max-width:760px){.dc-cf-layout{flex-direction:column;gap:12px;margin-right:0;min-height:0}.dc-cf-main{flex:none;width:100%}.dc-cf-side{flex:none;width:100%;position:static;max-height:none;border-left:0;border-top:1px solid var(--dc-border);padding:12px 0 0;align-self:auto}}
 `

@@ -2401,7 +2401,7 @@ var __dshDreamCatcherClient = (() => {
     const count = counts[1] + counts[2] + counts[3] + counts[4] + counts[5];
     return { count, avg: count ? sum / count : 0, counts };
   }
-  function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, notify }) {
+  function FileDetailSidebar({ item, onOpen, onClose, ft, onMutate, onRetry, notify }) {
     const kind = item.kind;
     const target = { kind, path: item.path };
     const store = ft && ft.store || { tags: [], assignments: [], ratings: [] };
@@ -2473,6 +2473,8 @@ var __dshDreamCatcherClient = (() => {
         h7("span", { className: "dc-cf-rate-num" }, `${c}/${summary.count}`)
       );
     });
+    const syncState = ft && ft.sync && ft.sync.state || "";
+    const pendingCount = Number(ft && ft.pendingCount) || 0;
     return h7(
       "aside",
       { className: "dc-cf-side", "aria-label": "文件详情" },
@@ -2591,6 +2593,12 @@ var __dshDreamCatcherClient = (() => {
           h7("div", { className: "dc-cf-myrating" }, busy === "rate" ? "保存评分中…" : myScore ? `我的评分：${myScore} 星（点击已选中的星可清除）` : "未评分 · 0 分不计入总评")
         )
       ) : null,
+      enabled ? syncState === "error" ? h7(
+        "div",
+        { className: "dc-cf-side-sync" },
+        h7("span", { className: "dc-cf-side-err" }, "后台同步失败：" + (ft.sync && ft.sync.error || "未知错误") + "（本机修改已保留）"),
+        h7("button", { type: "button", className: "dc-cf-side-open", onClick: onRetry }, "重试上传")
+      ) : syncState === "corrupt" ? h7("div", { className: "dc-cf-side-sync" }, h7("span", { className: "dc-cf-side-err" }, "共享标签文件已损坏，自动同步已停止，请到「共享文件标签」页面处理。")) : syncState === "syncing" ? h7("div", { className: "dc-cf-side-sync" }, h7("span", { className: "dc-hint" }, pendingCount ? `本机已保存，正在后台上传…（待上传 ${pendingCount} 项）` : "正在后台同步共享标签…")) : pendingCount > 0 ? h7("div", { className: "dc-cf-side-sync" }, h7("span", { className: "dc-hint" }, `本机已保存，待上传 ${pendingCount} 项`)) : null : null,
       err ? h7("div", { className: "dc-cf-side-err" }, err) : null
     );
   }
@@ -2664,7 +2672,14 @@ var __dshDreamCatcherClient = (() => {
     React7.useEffect(() => {
       let alive = true;
       rpc("filetags:get").then((s) => {
-        if (alive) setFt(s);
+        if (!alive) return;
+        setFt(s);
+        if (s && s.configured && s.config && s.config.enabled && s.sync && s.sync.state !== "corrupt") {
+          rpc("filetags:sync").then((s2) => {
+            if (alive && s2) setFt(s2);
+          }, () => {
+          });
+        }
       }, () => {
       });
       const off = subscribeEvents((channel, args) => {
@@ -2680,6 +2695,14 @@ var __dshDreamCatcherClient = (() => {
       if (s) setFt(s);
       return s;
     }, []);
+    const retryFt = React7.useCallback(async () => {
+      try {
+        const s = await rpc("filetags:retry");
+        if (s) setFt(s);
+      } catch (e) {
+        if (notify) notify(errText(e), "error");
+      }
+    }, [notify]);
     const counts = React7.useMemo(() => {
       const c = { video: 0, audio: 0, image: 0, other: 0 };
       for (const f of files) c[kindOf(f.name)] += 1;
@@ -2856,6 +2879,7 @@ var __dshDreamCatcherClient = (() => {
           ft,
           notify,
           onMutate: mutateFt,
+          onRetry: retryFt,
           onOpen: () => openNow(selected),
           onClose: () => {
             clearClickTimer();
@@ -5062,6 +5086,7 @@ body[data-ds-dark-theme] .dc-root,[data-ds-dark-theme] .dc-root{--dc-on-brand:#1
 .dc-cf-star:disabled{cursor:default;opacity:.6}
 .dc-cf-myrating{font-size:12px;color:var(--dc-sub)}
 .dc-cf-side-err{font-size:12px;color:#ef4444;word-break:break-all}
+.dc-cf-side-sync{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 @media (max-width:760px){.dc-cf-layout{flex-direction:column;gap:12px;margin-right:0;min-height:0}.dc-cf-main{flex:none;width:100%}.dc-cf-side{flex:none;width:100%;position:static;max-height:none;border-left:0;border-top:1px solid var(--dc-border);padding:12px 0 0;align-self:auto}}
 `;
 

@@ -278,7 +278,7 @@ export function applyOperation(store, op, actor, now, opts = {}) {
       throw logical(`已存在同名标签「${name}」`)
     }
     next.tags.push({
-      id: 'tag_' + crypto.randomUUID(), name, color,
+      id: isNonEmptyStr(o.id) ? o.id : 'tag_' + crypto.randomUUID(), name, color,
       createdAt: ts, createdBy: who.deviceId, updatedAt: ts, deletedAt: null,
     })
     touch(next, who, ts)
@@ -422,7 +422,7 @@ export function applyOperation(store, op, actor, now, opts = {}) {
         color = TAG_COLORS[used % TAG_COLORS.length]
       }
       tag = {
-        id: 'tag_' + crypto.randomUUID(), name, color,
+        id: isNonEmptyStr(o.id) ? o.id : 'tag_' + crypto.randomUUID(), name, color,
         createdAt: ts, createdBy: who.deviceId, updatedAt: ts, deletedAt: null,
       }
       next.tags.push(tag)
@@ -484,8 +484,29 @@ export class FileTagsService {
     this._store = null
     this._sync = { state: 'idle', error: null, lastSyncAt: null }
     this._lastCorruptText = null
-    this._pendingOp = null
+    this._pendingOps = []
     this._chain = Promise.resolve()
+    this._flushPromise = null
+    this._flushActive = false
+    this._cacheFile = path.join(paths.data, 'shared-tags-cache.json')
+    this._loadCache()
+  }
+
+  // 本地缓存：上次看到的共享标签库（含尚未上传的本地修改）。重启后先展示缓存，不必等待 NAS。
+  _loadCache() {
+    try {
+      if (!fs.existsSync(this._cacheFile)) return
+      const raw = JSON.parse(fs.readFileSync(this._cacheFile, 'utf8'))
+      if (!isObj(raw) || !isObj(raw.store) || validateStore(raw.store).length) return
+      this._store = raw.store
+      this._pendingOps = Array.isArray(raw.pendingOps) ? raw.pendingOps.filter(isObj) : []
+    } catch { /* 缓存损坏或不存在：忽略，等待重新同步 */ }
+  }
+
+  _saveCache() {
+    try {
+      writeJsonAtomic(this._cacheFile, { store: this._store, pendingOps: this._pendingOps, savedAt: new Date().toISOString() })
+    } catch { /* 缓存写入失败不影响主流程 */ }
   }
 
   getConfig() {
@@ -510,7 +531,8 @@ export class FileTagsService {
       store: this._store,
       revision: this._store ? this._store.revision : null,
       sync: { ...this._sync },
-      pending: this._pendingOp,
+      pending: this._pendingOps.length ? this._pendingOps[0] : null,
+      pendingCount: this._pendingOps.length,
       corrupt: this._sync.state === 'corrupt',
     }
   }
@@ -549,8 +571,18 @@ export class FileTagsService {
 
   _setOk() {
     this._lastCorruptText = null
-    this._pendingOp = null
     this._sync = { state: 'synced', error: null, lastSyncAt: new Date().toISOString() }
+  }
+
+  // 等待当前排队的同步/上传任务全部结束（自检与页面等待用）。
+  whenIdle() {
+    return this._chain
+  }
+
+  // 重启后若缓存里还有未上传的本地修改，自动在后台继续上传。
+  resume() {
+    if (this._pendingOps.length) this._flushPending().catch(() => {})
+    return this.getState()
   }
 
   syncNow() {
@@ -566,12 +598,18 @@ export class FileTagsService {
         this._emit()
         return this.getState()
       }
+      // 本机还有未上传的修改：先把它们提交掉
+      if (this._pendingOps.length) {
+        await this._flushLoop()
+        if (this._sync.state === 'error' || this._sync.state === 'corrupt') return this.getState()
+      }
       this._sync = { ...this._sync, state: 'syncing', error: null }
       this._emit()
       try {
         const snap = await this._pullInternal(cfg)
         this._store = snap.store
         this._setOk()
+        this._saveCache()
       } catch (err) {
         if (err && err.corrupt) {
           this._lastCorruptText = String(err.text == null ? '' : err.text)
@@ -587,90 +625,168 @@ export class FileTagsService {
     })
   }
 
-  mutate(op) {
-    return this._enqueue(async () => {
-      let cfg
-      try {
-        cfg = this._ensureReady()
-      } catch (err) {
-        this._sync = { ...this._sync, state: 'error', error: errText(err) }
-        this._emit()
-        throw err
+  _flushPending() {
+    if (this._flushActive) {
+      const cur = this._flushPromise || Promise.resolve()
+      return cur.then(() => this.getState())
+    }
+    this._flushActive = true
+    const run = this._enqueue(() => this._flushLoop())
+    const p = run.catch(() => undefined).then(() => {
+      if (this._flushPromise === p) this._flushPromise = null
+      // flushLoop 正常结束后若又出现新的待上传操作，继续下一轮；失败则等下次操作或重试
+      if (!this._flushActive && this._pendingOps.length && this._sync.state !== 'error' && this._sync.state !== 'corrupt') {
+        return this._flushPending()
       }
-      const actor = { deviceId: cfg.deviceId, deviceName: cfg.deviceName }
+      return this.getState()
+    })
+    this._flushPromise = p
+    return p
+  }
+
+  // 后台队列：把 _pendingOps 里的本机修改按顺序提交到 NAS。
+  // 先在最新远端库上重放全部待上传操作，再上传并轮询校验；成功后才从队列移除。
+  // 失败保留队列与本地乐观状态，等待下一次操作、同步或手动重试。
+  async _flushLoop() {
+    try {
+      await this._flushLoopInner()
+    } finally {
+      this._flushActive = false
+    }
+  }
+
+  async _flushLoopInner() {
+    let cfg
+    try {
+      cfg = this._ensureReady()
+    } catch (err) {
+      this._sync = { ...this._sync, state: 'error', error: errText(err) }
+      this._emit()
+      return
+    }
+    const actor = { deviceId: cfg.deviceId, deviceName: cfg.deviceName }
+    while (this._pendingOps.length) {
+      const batch = this._pendingOps.slice()
+      let done = false
       let lastErr = null
-      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS && !done; attempt++) {
         this._sync = { ...this._sync, state: 'syncing', error: null }
         this._emit()
         try {
           const snap = await this._pullInternal(cfg)
           const base = snap.store
-          const next = applyOperation(base, op, actor, Date.now(), { replay: attempt > 1 })
-          if (canonicalJson(next) === canonicalJson(base)) {
-            this._store = base
-            this._setOk()
-            this._emit()
-            return this.getState()
-          }
-          const tmpDir = fs.mkdtempSync(path.join(this.paths.tmp, 'ft-'))
-          try {
-            const local = path.join(tmpDir, cfg.fileName)
-            fs.writeFileSync(local, JSON.stringify(next, null, 2) + '\n', 'utf8')
-            await this.ug.uploadFile(this.paths, local, cfg.dir)
-          } finally {
-            try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { /* 清理失败无影响 */ }
-          }
-          let ok = false
-          for (let i = 0; i < VERIFY_RETRIES; i++) {
-            await sleep(i === 0 ? WAIT_BEFORE_VERIFY_MS : VERIFY_RETRY_MS)
+          let next = base
+          for (const op of batch) next = applyOperation(next, op, actor, Date.now(), { replay: attempt > 1 })
+          let finalStore = next
+          if (canonicalJson(next) !== canonicalJson(base)) {
+            const tmpDir = fs.mkdtempSync(path.join(this.paths.tmp, 'ft-'))
             try {
-              const check = await this._pullInternal(cfg)
-              if (canonicalJson(check.store) === canonicalJson(next)) {
-                ok = true
-                this._store = check.store
-                break
-              }
-            } catch (err) {
-              if (err && err.corrupt) throw err
-              // 读取失败继续重试
+              const local = path.join(tmpDir, cfg.fileName)
+              fs.writeFileSync(local, JSON.stringify(next, null, 2) + '\n', 'utf8')
+              await this.ug.uploadFile(this.paths, local, cfg.dir)
+            } finally {
+              try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch { /* 清理失败无影响 */ }
             }
+            let ok = false
+            for (let i = 0; i < VERIFY_RETRIES; i++) {
+              await sleep(i === 0 ? WAIT_BEFORE_VERIFY_MS : VERIFY_RETRY_MS)
+              try {
+                const check = await this._pullInternal(cfg)
+                if (canonicalJson(check.store) === canonicalJson(next)) { ok = true; finalStore = check.store; break }
+              } catch (err) {
+                if (err && err.corrupt) throw err
+                // 读取失败继续重试
+              }
+            }
+            if (!ok) { lastErr = new Error('云端校验未通过，可能有其它设备同时修改，正在重试'); continue }
           }
-          if (ok) {
-            this._setOk()
-            this._emit()
-            return this.getState()
-          }
-          lastErr = new Error('云端校验未通过，可能有其它设备同时修改，正在重试')
+          this._pendingOps.splice(0, batch.length)
+          // 提交期间可能又有新的本机操作：把它们叠加到已确认的库上继续展示与上传
+          let merged = finalStore
+          try {
+            for (const op of this._pendingOps) merged = applyOperation(merged, op, actor, Date.now(), { replay: true })
+          } catch { merged = this._store }
+          this._store = merged
+          this._lastCorruptText = null
+          this._sync = { ...this._sync, state: 'synced', error: null, lastSyncAt: new Date().toISOString() }
+          this._saveCache()
+          this._emit()
+          done = true
         } catch (err) {
           if (err && err.corrupt) {
             this._lastCorruptText = String(err.text == null ? '' : err.text)
-            this._pendingOp = null
+            this._pendingOps = []
             this._sync = { ...this._sync, state: 'corrupt', error: errText(err) }
+            this._saveCache()
             this._emit()
-            throw err
-          }
-          if (err && err.definite) {
-            this._sync = { ...this._sync, state: 'error', error: errText(err) }
-            this._emit()
-            throw err
+            return
           }
           lastErr = err
+          if (err && err.definite) break
         }
         if (attempt < MAX_ATTEMPTS) await sleep(300)
       }
-      this._pendingOp = op
-      const msg = errText(lastErr) || '共享标签修改失败'
-      this._sync = { ...this._sync, state: 'error', error: msg }
+      if (!done) {
+        this._sync = { ...this._sync, state: 'error', error: errText(lastErr) || '共享标签修改失败' }
+        this._saveCache()
+        this._emit()
+        return
+      }
+    }
+  }
+
+  // 乐观提交：先在本机快照上应用并立即返回，后台队列再上传到 NAS。
+  // 本机没有快照（首次使用或缓存被清）时先同步一次再应用，这次会等网络。
+  mutate(op) {
+    let cfg
+    try {
+      cfg = this._ensureReady()
+    } catch (err) {
+      this._sync = { ...this._sync, state: 'error', error: errText(err) }
       this._emit()
-      throw new Error(msg)
-    })
+      return Promise.reject(err)
+    }
+    if (this._sync.state === 'corrupt') {
+      return Promise.reject(logical('共享标签文件已损坏：同步/修改已停止，请先修复或重置远端文件'))
+    }
+    if (!this._store) {
+      return this.syncNow().then(() => {
+        if (!this._store) throw new Error('共享标签尚未同步：请先点「立即同步」')
+        return this.mutate(op)
+      })
+    }
+    const actor = { deviceId: cfg.deviceId, deviceName: cfg.deviceName }
+    const base = this._store
+    // 新标签的 id 在本机先生成并固定到操作上：乐观展示与后台上传/重放必须得到同一个 id，
+    // 否则接着对同名的附加（attachTag）在云端的重放就找不到这个标签。
+    const prepared = (isObj(op) && (op.type === 'createTag' || op.type === 'createAndAttachTag') && !op.id)
+      ? { ...op, id: 'tag_' + crypto.randomUUID() }
+      : op
+    let next
+    try {
+      next = applyOperation(base, prepared, actor, Date.now(), { replay: false })
+    } catch (err) {
+      return Promise.reject(err)
+    }
+    if (canonicalJson(next) === canonicalJson(base)) {
+      this._emit()
+      return Promise.resolve(this.getState())
+    }
+    this._store = next
+    this._pendingOps.push(prepared)
+    this._saveCache()
+    this._sync = { ...this._sync, state: 'syncing', error: null }
+    this._emit()
+    this._flushPending().catch(() => {})
+    return Promise.resolve(this.getState())
   }
 
   retryPending() {
-    if (!this._pendingOp) return Promise.reject(new Error('没有待重试的修改'))
-    const op = this._pendingOp
-    this._pendingOp = null
-    return this.mutate(op)
+    if (!this._pendingOps.length) return Promise.reject(new Error('没有待重试的修改'))
+    return this._flushPending().then((st) => {
+      if (st.sync.state === 'error' || st.sync.state === 'corrupt') throw new Error(st.sync.error || '共享标签修改失败')
+      return st
+    })
   }
 
   exportCorrupt() {
@@ -700,6 +816,7 @@ export class FileTagsService {
           const snap = await this._pullInternal(cfg)
           this._store = snap.store
           this._setOk()
+          this._saveCache()
           this._emit()
           return { state: this.getState(), backupPath: null, alreadyValid: true }
         } catch (err) {
@@ -737,6 +854,7 @@ export class FileTagsService {
         }
         if (!ok) throw lastErr || new Error('重置后的共享标签文件未能读回')
         this._setOk()
+        this._saveCache()
         this._emit()
         return { state: this.getState(), backupPath, alreadyValid: false }
       } catch (err) {
@@ -750,9 +868,10 @@ export class FileTagsService {
   // 外部（例如「设置」里的 settings:set）改动了 sharedTags 配置时作废旧快照
   reset() {
     this._store = null
-    this._pendingOp = null
+    this._pendingOps = []
     this._sync = { state: 'idle', error: null, lastSyncAt: null }
     this._lastCorruptText = null
+    this._saveCache()
     this._emit()
   }
 
@@ -763,8 +882,9 @@ export class FileTagsService {
     writeJsonAtomic(this.paths.settingsFile, next)
     // 配置变化后内存快照作废，等待页面重新同步
     this._store = null
-    this._pendingOp = null
+    this._pendingOps = []
     this._sync = { state: 'idle', error: null, lastSyncAt: null }
+    this._saveCache()
     this._emit()
     return this.getState()
   }

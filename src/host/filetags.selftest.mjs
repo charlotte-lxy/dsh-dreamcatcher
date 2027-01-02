@@ -271,12 +271,15 @@ assert.equal(st.store.schema, SHARED_TAGS_SCHEMA)
 assert.ok(typeof st.sync.lastSyncAt === 'string')
 ok('FileTagsService.syncNow：远端无 shared-tags.json 时得到合法空库')
 
-// 创建标签 → 自动创建文件并校验
+// 创建标签 → 乐观立即返回，后台自动上传并校验
 st = await svc.mutate({ type: 'createTag', name: '经典', color: '#4f8cff' })
-assert.equal(st.sync.state, 'synced')
-assert.equal(st.store.revision, 1)
+assert.equal(st.sync.state, 'syncing', '乐观更新：不等 NAS，调用立即返回 syncing')
+assert.equal(st.store.revision, 1, '乐观更新：本地快照已包含新标签')
 assert.equal(st.store.tags.length, 1)
 assert.equal(st.store.tags[0].name, '经典')
+await svc.whenIdle()
+st = svc.getState()
+assert.equal(st.sync.state, 'synced')
 const remoteText1 = mock.remote[FILE]
 assert.ok(typeof remoteText1 === 'string')
 const remoteStore1 = parseStore(remoteText1)
@@ -288,6 +291,10 @@ ok('mutate createTag：写入 NAS 文件、revision 递增、deviceNames 记录�
 
 // 附加标签
 st = await svc.mutate({ type: 'attachTag', tagId: st.store.tags[0].id, target: { kind: 'file', path: '/volume1/影音库/电影.mp4' } })
+assert.equal(st.store.assignments.length, 1, '乐观更新：本地立即出现标签分配')
+await svc.whenIdle()
+st = svc.getState()
+assert.equal(st.sync.state, 'synced')
 assert.equal(st.store.revision, 2)
 assert.equal(st.store.assignments.length, 1)
 assert.equal(parseStore(mock.remote[FILE]).revision, 2)
@@ -338,6 +345,8 @@ mock.state.hook = () => {
 }
 const uploadsBefore = mock.state.uploads
 st = await svc.mutate({ type: 'createTag', name: '我的标签', color: '#4f8cff' })
+await svc.whenIdle()
+st = svc.getState()
 assert.equal(fired, true)
 assert.equal(mock.state.uploads - uploadsBefore, 2, '冲突后应重读并重放一次')
 const namesAfter = st.store.tags.filter((t) => !t.deletedAt).map((t) => t.name).sort()
@@ -355,7 +364,9 @@ mock.state.hook = () => {
   mock.remote[FILE] = JSON.stringify(withNoise)
 }
 const uploadsBeforeFail = mock.state.uploads
-await assert.rejects(svc.mutate({ type: 'createTag', name: '失败标签', color: '#f59e0b' }), /云端校验未通过/)
+st = await svc.mutate({ type: 'createTag', name: '失败标签', color: '#f59e0b' })
+assert.ok(st.store.tags.some((t) => !t.deletedAt && t.name === '失败标签'), '乐观更新：先在本地展示')
+await svc.whenIdle()
 assert.equal(mock.state.uploads - uploadsBeforeFail, 3, '最多尝试 3 次')
 st = svc.getState()
 assert.equal(st.sync.state, 'error')
@@ -521,6 +532,43 @@ assert.equal(rtB.assignments.length, 2)
 assert.equal(rtB.revision, 2)
 assert.throws(() => applyOperation(rtB, { type: 'createAndAttachTag', name: '', target: rtTarget }, A, T0 + 19000), /名称不能为空/)
 ok('createAndAttachTag：不存在则创建并附加；同名复用不重复建标签；幂等')
+
+/* ---------------- 8. 本地缓存与乐观提交 ---------------- */
+const cacheFile = path.join(paths.data, 'shared-tags-cache.json')
+const cacheRoot = JSON.parse(fs.readFileSync(cacheFile, 'utf8'))
+assert.ok(cacheRoot && cacheRoot.store && Array.isArray(cacheRoot.pendingOps), '缓存文件包含 store 与 pendingOps')
+const svcCached = new FileTagsService(paths, mock.ug)
+const stCached = svcCached.getState()
+assert.equal(stCached.sync.state, 'idle', '新实例未联网：状态仍是 idle')
+assert.equal(stCached.store.revision, svc.getState().store.revision, '新实例（模拟重启）立即从缓存读到标签库')
+assert.equal(stCached.store.tags.length, svc.getState().store.tags.length)
+ok('本地缓存：重启后无需访问 NAS 即可立即展示上次的标签库')
+
+// 让后台上传失败，验证乐观状态与 pending 被写进缓存，重启后自动续传
+const baseC = parseStore(mock.remote[FILE])
+let cnoise = 0
+mock.state.hook = () => {
+  cnoise++
+  const withNoise = applyOperation(baseC, { type: 'createTag', name: '缓存干扰' + cnoise, color: '#06b6d4' }, B, Date.now() + cnoise)
+  mock.remote[FILE] = JSON.stringify(withNoise)
+}
+st = await svc.mutate({ type: 'createTag', name: '重启后继续上传', color: '#22c55e' })
+await svc.whenIdle()
+assert.equal(svc.getState().sync.state, 'error')
+assert.equal(svc.getState().pendingCount, 1)
+assert.ok(svc.getState().store.tags.some((t) => t.name === '重启后继续上传'), '上传失败时本机仍保留乐观结果')
+const svcRestart = new FileTagsService(paths, mock.ug)
+const stRestart = svcRestart.getState()
+assert.equal(stRestart.pendingCount, 1, '重启后从缓存恢复待上传队列')
+assert.ok(stRestart.store.tags.some((t) => t.name === '重启后继续上传'), '重启后仍能看到未上传的乐观结果')
+mock.state.hook = null
+svcRestart.resume()
+await svcRestart.whenIdle()
+const stRestart2 = svcRestart.getState()
+assert.equal(stRestart2.pendingCount, 0)
+assert.equal(stRestart2.sync.state, 'synced')
+assert.ok(parseStore(mock.remote[FILE]).tags.some((t) => t.name === '重启后继续上传'), '续传后落到 NAS')
+ok('重启恢复：缓存里的待上传修改在后台自动上传，完成后状态回到 synced')
 
 // 清理临时目录
 try { fs.rmSync(tmpHome, { recursive: true, force: true }) } catch { /* ignore */ }
